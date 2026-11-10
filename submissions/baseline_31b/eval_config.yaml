@@ -1,0 +1,7 @@
+# Per-task budgets. The whole run (all hidden tasks + sandbox setup) must finish
+# inside 12 hours or the submission gets no score; check with `gda budget <minutes>`.
+evaluation:
+  max_time_minutes: 4.5   # a 4.5 min cap was measured at ~10 h on the scorer
+  max_tool_calls: 40
+  max_turns: 80
+  timeout_seconds: 90     # per command; the 300 s default can eat the whole task budget

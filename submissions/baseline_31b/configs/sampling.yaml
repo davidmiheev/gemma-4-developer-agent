@@ -1,0 +1,9 @@
+# Thinking on and thoughts kept in history: the two settings with the largest
+# measured effect in public ablations (37% -> 18% with thinking off, -> 27% with
+# include_thoughts off). Temperature/top_p/thinking_budget differences were within noise.
+temperature: 1.0
+top_p: 0.95
+max_output_tokens: 8192
+thinking_config:
+  thinking_budget: 4096
+  include_thoughts: true

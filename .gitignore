@@ -1,0 +1,26 @@
+# Competition data, model weights, wheels: never commit (rules §2.4b: no redistribution)
+/data/
+*.safetensors
+*.npz
+*.tgz
+*.whl
+*.parquet
+
+# Build outputs
+/dist/
+/results/
+submission.zip
+*.zip
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Secrets / local config
+kaggle.json
+.env
+.ipynb_checkpoints/
