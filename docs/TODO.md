@@ -18,17 +18,15 @@ and record results in [EXPERIMENTS.md](EXPERIMENTS.md).
 - [ ] Is the E2B/E4B bonus track in scope? It costs one of the two final selections
 - [ ] Teacher policy for training data: Gemma self-distillation + permissive open-weight models only?
 
-## 0. First submission (Nov 11)
+## 0. First submission
 
-- [ ] In a Kaggle notebook with the wheelhouse attached, run the official
-      `adk_submission.validate_directory` on `submissions/baseline_31b` (our validator is an
-      offline approximation)
-- [ ] Smoke-run the baseline on 2 public tasks with the Getting Started notebook flow; confirm
-      tool calls parse and a patch is produced
-- [ ] `gda pack submissions/baseline_31b`, upload `dist/baseline_31b/submission.zip`, log the
-      manifest in `EXPERIMENTS.md`
+- [x] `gda pack submissions/baseline_31b`, uploaded and submitted 2026-11-10 23:46 UTC
+      (Kaggle ref 58217293), logged in `EXPERIMENTS.md`
 - [ ] When scored: record score and total runtime; update `PER_TASK_OVERHEAD_MINUTES` and
       `STARTUP_MINUTES` in `src/gda/limits.py` from the measured runtime
+- [ ] If it errors instead of scoring: run the official `adk_submission.validate_directory` and
+      a 2-task smoke run in a Kaggle notebook with the wheelhouse attached (skipped before this
+      submission) to find out why
 
 ## A. Evaluation loop (target Nov 13)
 

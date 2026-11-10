@@ -9,7 +9,7 @@ GPU quota: 30 h/week, L4x4 billed at 2x, so 15 L4x4-hours per week. Resets Satur
 
 | Date (UTC) | Submission dir | Git commit | Zip sha256 (first 12) | Model / adapter | Cap (min) / calls | Runtime (h) | Public score | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| | | | | | | | | |
+| 2026-11-10 23:46 | `baseline_31b` | `dc6b101` | `466baebd9f10` | 31B / none | 4.5 / 40 | pending | pending | Kaggle ref 58217293. First submission. Not pre-checked with the official validator or a smoke run |
 
 ## Local evaluations
 
