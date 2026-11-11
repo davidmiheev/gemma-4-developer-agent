@@ -1,4 +1,4 @@
-"""``gda`` command line: validate, pack, budget, tasks-stats, splits, kernel."""
+"""``gda`` command line: validate, pack, budget, tasks-stats, splits, kernel, report."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import budget, kernel, limits, pack, splits, tasks
+from . import budget, kernel, limits, pack, report, splits, tasks
 
 
 def _print_report(report: pack.Report) -> None:
@@ -61,6 +61,16 @@ def _cmd_splits(args: argparse.Namespace) -> int:
     header = f"seed={args.seed}; instance ids only, stratified by repo and gold-patch size"
     splits.write_splits(made, args.out, header)
     print({name: len(ids) for name, ids in made.items()}, "->", args.out)
+    return 0
+
+
+def _cmd_report(args: argparse.Namespace) -> int:
+    rows = report.load_runs(args.result_dirs)
+    summary = report.summarize(rows)
+    print(report.format_table(summary))
+    names = args.compare or (list(summary) if len(summary) == 2 else None)
+    if names:
+        print(json.dumps(report.compare(rows, names[0], names[1]), indent=2))
     return 0
 
 
@@ -130,6 +140,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--seed", default="gda-v1")
     p.add_argument("--out", default="splits")
     p.set_defaults(func=_cmd_splits)
+
+    p = sub.add_parser("report", help="summarise and compare fetched agent runs")
+    p.add_argument("result_dirs", nargs="+", help="results/<slug> directories, pooled")
+    p.add_argument("--compare", nargs=2, metavar=("A", "B"), help="bundles to compare pairwise")
+    p.set_defaults(func=_cmd_report)
 
     p = sub.add_parser("kernel", help="build, push and fetch Kaggle evaluation kernels")
     ksub = p.add_subparsers(dest="kernel_command", required=True)
