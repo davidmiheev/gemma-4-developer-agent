@@ -1,4 +1,4 @@
-"""``gda`` command line: validate, pack, budget, tasks-stats."""
+"""``gda`` command line: validate, pack, budget, tasks-stats, splits, kernel."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import budget, limits, pack, tasks
+from . import budget, kernel, limits, pack, splits, tasks
 
 
 def _print_report(report: pack.Report) -> None:
@@ -51,6 +51,43 @@ def _cmd_tasks_stats(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_splits(args: argparse.Namespace) -> int:
+    gradable = None
+    if args.gradable:
+        gradable = set(json.loads(Path(args.gradable).read_text())["gradable"])
+    made = splits.make_splits(
+        tasks.load_tasks(args.tasks_jsonl), gradable, args.dev, args.holdout, args.seed
+    )
+    header = f"seed={args.seed}; instance ids only, stratified by repo and gold-patch size"
+    splits.write_splits(made, args.out, header)
+    print({name: len(ids) for name, ids in made.items()}, "->", args.out)
+    return 0
+
+
+def _cmd_kernel(args: argparse.Namespace) -> int:
+    if args.kernel_command == "status":
+        print(kernel.status(args.slug, owner=args.owner))
+        return 0
+    if args.kernel_command == "fetch":
+        print(f"outputs in {kernel.fetch(args.slug, owner=args.owner)}")
+        return 0
+    task_ids = kernel.read_task_ids(args.tasks_file)
+    if args.kernel_command == "controls":
+        config = kernel.controls_config(task_ids, args.concurrency)
+    else:
+        config = kernel.agent_config(
+            args.submission_dirs, task_ids, args.repeats, args.max_wall_minutes
+        )
+    out = kernel.build(args.slug, config, args.accelerator, owner=args.owner)
+    n_tasks = len(task_ids) if task_ids else "all"
+    print(f"built {out} (mode={config['mode']}, tasks={n_tasks}, accelerator={args.accelerator})")
+    if args.push:
+        print(kernel.push(out))
+    else:
+        print(f"push with: kaggle kernels push -p {out}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="gda", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -84,6 +121,39 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("tasks-stats", help="describe a tasks.jsonl file")
     p.add_argument("tasks_jsonl")
     p.set_defaults(func=_cmd_tasks_stats)
+
+    p = sub.add_parser("splits", help="write dev / holdout / train task-id lists")
+    p.add_argument("tasks_jsonl")
+    p.add_argument("--gradable", help="controls_summary.json; only its gradable tasks are used")
+    p.add_argument("--dev", type=int, default=30)
+    p.add_argument("--holdout", type=int, default=30)
+    p.add_argument("--seed", default="gda-v1")
+    p.add_argument("--out", default="splits")
+    p.set_defaults(func=_cmd_splits)
+
+    p = sub.add_parser("kernel", help="build, push and fetch Kaggle evaluation kernels")
+    ksub = p.add_subparsers(dest="kernel_command", required=True)
+
+    def add_build_args(kp: argparse.ArgumentParser, default_acc: str) -> None:
+        kp.add_argument("--slug", required=True, help="kernel slug: lowercase letters, digits, '-'")
+        kp.add_argument("--tasks-file", help="file with one instance_id per line (default: all)")
+        kp.add_argument("--accelerator", choices=sorted(kernel.ACCELERATORS), default=default_acc)
+        kp.add_argument("--owner", help="Kaggle user name (default: $KAGGLE_USERNAME)")
+        kp.add_argument("--push", action="store_true", help="push and run on Kaggle now")
+
+    kp = ksub.add_parser("controls", help="grade gold and empty patches, no model")
+    add_build_args(kp, "cpu")
+    kp.add_argument("--concurrency", type=int, default=4)
+    kp = ksub.add_parser("agent", help="run submission bundles on the same tasks")
+    kp.add_argument("submission_dirs", nargs="+")
+    add_build_args(kp, "l4x4")
+    kp.add_argument("--repeats", type=int, default=1)
+    kp.add_argument("--max-wall-minutes", type=float, help="stop starting new tasks after this")
+    for name, text in (("status", "show a kernel's run status"), ("fetch", "download outputs")):
+        kp = ksub.add_parser(name, help=text)
+        kp.add_argument("slug")
+        kp.add_argument("--owner")
+    p.set_defaults(func=_cmd_kernel)
 
     args = parser.parse_args(argv)
     return args.func(args)
