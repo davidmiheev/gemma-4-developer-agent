@@ -81,11 +81,26 @@ Hard constraints:
 
 ## Compute available to us
 
-- Kaggle L4x4 notebooks, attached to this competition only, **internet off**, billed at 2x GPU
-  quota. Our quota is 30 h/week, so **15 L4x4-hours per week**. On 2026-11-10: 15.7 h of quota
-  already used this week; it resets 2026-11-14 00:00 UTC.
+Measured with `kaggle/probe.py` on 2026-11-10/11:
+
+| Kaggle machine | Hardware | Python (default image) | Quota cost | Notes |
+| --- | --- | --- | --- | --- |
+| L4x4 (`NvidiaL4`) | 4x NVIDIA L4 23 GB, 48 vCPU, 189 GB RAM | 3.12.13 with the pinned image | 2x GPU quota | Only for kernels attached to this competition, internet off. Same shape as the scorer |
+| T4x2 (`NvidiaTeslaT4`) | 2x Tesla T4 15 GB, 4 vCPU, 31 GB RAM | 3.13 (3.12 if the image is pinned) | 1x GPU quota | Default GPU. An unknown shape name silently falls back to it |
+| CPU | 4 vCPU, 31 GB RAM | 3.13.18 | none | Enough for the model-free controls |
+| P100 | retired, runs as T4x2 | | | |
+
+All machines: no Docker, 20 GB in `/kaggle/working`, ~970 GB in `/tmp`.
+
+- GPU quota is 30 h/week, so **15 L4x4-hours per week**. It resets Saturdays 00:00 UTC
+  (next: 2026-11-14). On 2026-11-11, 15.8 h were used, leaving about 7 L4x4-hours this week.
 - Through the deadline that is about 7 + 15 + 15 + 15 = **~52 L4x4-hours** in total. A full
   129-task local run at a 4.5 min cap costs about 10 of them.
+- Kernels must be pushed with the Kaggle CLI (`gda kernel ... --push`): that is the route that
+  attaches the competition data and gives the L4x4 machine. A kernel without the competition
+  attached gets T4x2 even when L4 is requested.
+- The harness wheels are built for Python 3.12; GPU kernels pin the Getting Started notebook's
+  image for that reason.
 
 ## What others have measured (community)
 
