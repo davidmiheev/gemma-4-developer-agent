@@ -37,14 +37,19 @@ and record results in [EXPERIMENTS.md](EXPERIMENTS.md).
 - [x] `splits/`: `dev` 30, `holdout` 30, `train` 65, plus `dev_order.txt` for chunked runs
 - [x] `gda report` (paired comparison, exact McNemar) and `gda trace-stats` (process metrics)
 - [x] Agent mode proven end to end on L4x4 (`gda-dev-c1`): startup about 8 min
-- [ ] First three-arm run on 18 dev tasks (`gda-dev-c2`): `refs/budget_fit`,
-      `experiments/budget_fit_plain`, `experiments/v2_plain`
+- [x] First three-arm run on 18 dev tasks (`gda-dev-c2`): Budget-Fit 6, plain 5, v2_plain 4 of 18;
+      findings in `EXPERIMENTS.md`
 - [ ] Measure our own run-to-run spread: same bundle twice on the same tasks (`--repeats 2`)
 - [ ] Find out whether the scorer's agent phase runs in Docker or the subprocess sandbox (ask on
       the forum if nobody has); it decides how much the agent can trust its own test runs
 - [ ] LoRA bundles in the kernel: attach adapters as a private Kaggle dataset
 
 ## B. Agent engineering without training (target Nov 17)
+
+- [ ] Next candidate: our plain-text prompt with Budget-Fit's budget shape (28-30 tool calls,
+      6-8 minute time cap as a backstop) instead of the 4.5 minute cap
+- [ ] Read the `right_file_wrong_fix` runs against the gold patches and test output: incomplete
+      multi-file fixes, wrong exception or message text, or wrong logic?
 
 - [ ] Label baseline failures on `dev30` from traces; rank failure types by count
 - [ ] Time cap sweep on Kaggle hardware: 4.5 vs 5.0 min, tool calls 30 vs 40 vs 50

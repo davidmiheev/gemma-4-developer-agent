@@ -18,6 +18,9 @@ GPU quota: 30 h/week, L4x4 billed at 2x, so 15 L4x4-hours per week. Resets Satur
 | 2026-11-11 | controls (no model) | `6824f4d` | all 129 | gold 127, empty 2 | | | | | 0 (CPU) | `gda-controls-all`. 125 gradable tasks |
 | 2026-11-11 | `baseline_31b` | `6824f4d` | 2 dev tasks | 1/2 | 2/2 | 2/2 | 259 s agent | 0 | 0.45 total | `gda-dev-c1`, smoke run. 1 command timeout cost 102 s |
 | 2026-11-11 | `refs/budget_fit` | `6824f4d` | 2 dev tasks | 1/2 | 2/2 | 2/2 | 150 s agent | 0 | (same kernel) | `gda-dev-c1` |
+| 2026-11-11 | `refs/budget_fit` | `225bcb2` | 18 dev tasks (`dev_order` 3-20) | 6/18 | 17/18 | 14/18 | 206 s agent | 0 (8 min cap) | 3.9 total | `gda-dev-c2`. 4 runs took longer than 270 s, 2 of them solved |
+| 2026-11-11 | `experiments/budget_fit_plain` | `225bcb2` | same 18 | 5/18 | 17/18 | 15/18 | 239 s agent | 1 | (same kernel) | Backticks removed from the prompt. Paired vs budget_fit: 2 lost, 1 gained, p=1.0 |
+| 2026-11-11 | `experiments/v2_plain` | `225bcb2` | same 18 | 4/18 | 15/18 | 10/18 | 270 s agent | 10 (4.5 min cap) | (same kernel) | Our rewritten prompt. Paired vs budget_fit: 3 lost, 1 gained, p=0.63 |
 
 ## Findings
 
@@ -39,6 +42,27 @@ GPU quota: 30 h/week, L4x4 billed at 2x, so 15 L4x4-hours per week. Resets Satur
   prompt that grows to 14k tokens; nothing is served from cache (`cached_tokens` is 0).
 - Startup on Kaggle L4x4: 58 s harness install + 386 s vLLM load = 7.4 min before the first task.
   Per-task setup is 5-30 s; grading adds up to 100 s on `requests` but is not counted by the scorer.
+
+2026-11-11, from the 54 runs of `gda-dev-c2` (18 tasks x 3 arms):
+
+- **The 4.5 minute cap is what hurts our prompt.** `v2_plain` ran into it in 10 of 18 runs, never
+  submitted in those, made no edit at all in 6 runs and touched a gold-patch file in only 10/18
+  (Budget-Fit: 14/18). Budget-Fit, with an 8 minute cap and 28 tool calls, has a median of 206 s
+  and went past 270 s in 4 runs, 2 of which it solved.
+- **A tool-call cap controls run time better than a time cap.** With 28 calls Budget-Fit projects
+  to about 8 h for 120 tasks including grading, well inside 12 h, even though its worst case on
+  paper is 17 h.
+- **Removing backticks from the prompt did not remove malformed tool calls.** Runs with at least
+  one malformed call: 3, 1 and 3 of 18. They cluster on particular tasks (`fastapi_13713` in all
+  three arms), so they are triggered by the code being edited, not by prompt style. Overall they
+  are 0.4-3.5% of calls, far below what the 2-task smoke run suggested.
+- **The largest failure class is "right file, wrong fix"**: 8-10 of 18 runs per arm edit a file
+  the reference patch edits and still fail the hidden tests. Wrong file: 2-5. No patch: 1-3.
+- Nearly every run is compacted once (0.7-1.1 compactions per run).
+- None of the three arms differs significantly in solve count on 18 tasks; treat the ordering
+  6 / 5 / 4 as noise-level and the process metrics above as the usable signal.
+- Graph tools are declared by Budget-Fit and were never called in 38 runs.
+- A 54-run kernel took 3.9 L4x4-hours, about 4.3 minutes per run including grading.
 
 ## Decisions
 
