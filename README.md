@@ -58,6 +58,46 @@ Check a per-task time cap against the 12 hour run limit before changing `eval_co
 `adk_submission.validate_directory` only exists in the Kaggle wheelhouse; run it there before
 the first upload of a structurally new submission.
 
+## Local evaluation on Kaggle
+
+The evaluation runs as a private Kaggle kernel (`kaggle/eval_kernel.py`), pushed with the Kaggle
+CLI (`KAGGLE_USERNAME` and `KAGGLE_API_TOKEN` in the environment).
+
+```bash
+.venv/bin/gda kernel controls --slug gda-controls-all --push
+```
+
+grades the gold patch and the empty patch of every public task with no model, on the free CPU
+machine (about 25 minutes). `splits/controls_summary.json` is its output and `splits/*.txt` are
+built from the tasks it found gradable.
+
+```bash
+.venv/bin/gda kernel agent refs/budget_fit experiments/v2_plain --slug my-run --tasks-file splits/dev_order.txt --push
+```
+
+serves the model on L4x4 like the scorer and runs each bundle on the same tasks, one after the
+other. About 8 minutes of startup, then roughly 3-5 minutes per task and bundle; L4x4 costs
+twice the GPU quota.
+
+```bash
+.venv/bin/gda kernel fetch my-run
+```
+
+```bash
+.venv/bin/gda report results/my-run
+```
+
+```bash
+.venv/bin/gda trace-stats results/my-run --tasks data/competition/tasks.jsonl --per-run
+```
+
+`report` gives solve counts, timing and a paired comparison; `trace-stats` counts malformed tool
+calls, tool errors, timeouts, context compactions, time to first edit and whether the files of
+the reference fix were touched. Several result directories can be given and are pooled.
+
+Directories: `submissions/` holds real candidates, `experiments/` holds arms of a comparison,
+`refs/` holds unchanged third-party bundles.
+
 ## Data
 
 ```bash

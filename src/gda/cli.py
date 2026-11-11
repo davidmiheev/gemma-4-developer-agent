@@ -1,4 +1,4 @@
-"""``gda`` command line: validate, pack, budget, tasks-stats, splits, kernel, report."""
+"""``gda`` command line: validate, pack, budget, tasks-stats, splits, kernel, report, trace-stats."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import budget, kernel, limits, pack, report, splits, tasks
+from . import budget, kernel, limits, pack, report, splits, tasks, traces
 
 
 def _print_report(report: pack.Report) -> None:
@@ -71,6 +71,18 @@ def _cmd_report(args: argparse.Namespace) -> int:
     names = args.compare or (list(summary) if len(summary) == 2 else None)
     if names:
         print(json.dumps(report.compare(rows, names[0], names[1]), indent=2))
+    return 0
+
+
+def _cmd_trace_stats(args: argparse.Namespace) -> int:
+    records = traces.collect(args.result_dirs, args.tasks)
+    if args.per_run:
+        keys = ("bundle", "instance_id", "label", "tool_calls", "malformed", "tool_error",
+                "timeouts", "compactions", "first_edit_seconds", "completion_tokens")  # fmt: skip
+        for rec in records:
+            print("  ".join(f"{rec.get(k)!s:>10}" if i > 2 else f"{rec.get(k)!s:<22}"
+                            for i, k in enumerate(keys)))  # fmt: skip
+    print(json.dumps(traces.aggregate(records), indent=2))
     return 0
 
 
@@ -145,6 +157,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("result_dirs", nargs="+", help="results/<slug> directories, pooled")
     p.add_argument("--compare", nargs=2, metavar=("A", "B"), help="bundles to compare pairwise")
     p.set_defaults(func=_cmd_report)
+
+    p = sub.add_parser("trace-stats", help="process metrics from the traces of fetched runs")
+    p.add_argument("result_dirs", nargs="+")
+    p.add_argument("--tasks", help="tasks.jsonl, to check whether gold-patch files were edited")
+    p.add_argument("--per-run", action="store_true", help="also print one line per run")
+    p.set_defaults(func=_cmd_trace_stats)
 
     p = sub.add_parser("kernel", help="build, push and fetch Kaggle evaluation kernels")
     ksub = p.add_subparsers(dest="kernel_command", required=True)
