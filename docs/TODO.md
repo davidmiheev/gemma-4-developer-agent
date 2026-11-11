@@ -22,11 +22,9 @@ and record results in [EXPERIMENTS.md](EXPERIMENTS.md).
 
 - [x] `gda pack submissions/baseline_31b`, uploaded and submitted 2026-11-10 23:46 UTC
       (Kaggle ref 58217293), logged in `EXPERIMENTS.md`
-- [ ] When scored: record score and total runtime; update `PER_TASK_OVERHEAD_MINUTES` and
-      `STARTUP_MINUTES` in `src/gda/limits.py` from the measured runtime
-- [ ] If it errors instead of scoring: run the official `adk_submission.validate_directory` and
-      a 2-task smoke run in a Kaggle notebook with the wheelhouse attached (skipped before this
-      submission) to find out why
+- [x] Scored 2026-11-11: public 0.15. Queue + run finished inside 12 h; Kaggle does not expose
+      the runtime, so `PER_TASK_OVERHEAD_MINUTES` / `STARTUP_MINUTES` stay at community values
+      until our own evaluation kernel measures them
 
 ## A. Evaluation loop (target Nov 13)
 
