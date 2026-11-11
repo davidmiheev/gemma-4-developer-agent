@@ -103,6 +103,22 @@ def test_labels():
     assert traces.label(False, 10, False) == "wrong_file"
     assert traces.label(False, 10, True) == "right_file_wrong_fix"
     assert traces.label(False, 10, None) == "unresolved"
+    assert traces.label(False, 10, False, source_edit=False) == "scratch_only"
+
+
+def test_patch_summary_separates_scratch_files():
+    patch = (
+        "diff --git a/repro.py b/repro.py\nnew file mode 100644\n--- /dev/null\n+++ b/repro.py\n"
+        "@@ -0,0 +1 @@\n+print(1)\n"
+        "diff --git a/pkg/a.py b/pkg/a.py\n--- a/pkg/a.py\n+++ b/pkg/a.py\n@@ -1 +1 @@\n-x\n+y\n"
+    )
+    both = traces.patch_summary(patch, {"pkg/a.py"})
+    assert both["patch_files"] == ["pkg/a.py", "repro.py"]
+    assert both["scratch_files"] == ["repro.py"] and both["source_edit"]
+    only = traces.patch_summary(patch.split("diff --git a/pkg")[0], {"pkg/a.py"})
+    assert only["scratch_files"] == ["repro.py"] and not only["source_edit"]
+    new_gold = traces.patch_summary(patch.split("diff --git a/pkg")[0], {"repro.py"})
+    assert new_gold["scratch_files"] == [] and new_gold["source_edit"]
 
 
 def test_collect_and_aggregate(tmp_path):

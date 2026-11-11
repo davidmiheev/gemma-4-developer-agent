@@ -13,7 +13,7 @@ and record results in [EXPERIMENTS.md](EXPERIMENTS.md).
 
 ## Decisions needed from David
 
-- [ ] Is there GPU compute outside Kaggle (A100/H100 class)? Decides whether 31B LoRA is in scope
+- [x] Compute: start on Kaggle; David will look for more when the quota runs out (2026-11-11)
 - [ ] Solo or team? Merger deadline is Nov 25
 - [ ] Is the E2B/E4B bonus track in scope? It costs one of the two final selections
 - [ ] Teacher policy for training data: Gemma self-distillation + permissive open-weight models only?
@@ -46,43 +46,47 @@ and record results in [EXPERIMENTS.md](EXPERIMENTS.md).
 
 ## B. Agent engineering without training (target Nov 17)
 
-- [ ] Next candidate: our plain-text prompt with Budget-Fit's budget shape (28-30 tool calls,
-      6-8 minute time cap as a backstop) instead of the 4.5 minute cap
-- [ ] Read the `right_file_wrong_fix` runs against the gold patches and test output: incomplete
-      multi-file fixes, wrong exception or message text, or wrong logic?
+Order agreed with David on 2026-11-11: graph tools, limits, skill content, recipes and skills.
 
-- [ ] Label baseline failures on `dev30` from traces; rank failure types by count
-- [ ] Time cap sweep on Kaggle hardware: 4.5 vs 5.0 min, tool calls 30 vs 40 vs 50
-- [ ] `thinking_budget` 2048 vs 4096; `max_output_tokens` 4096 vs 8192 (watch truncated tool calls)
-- [ ] Prompt fixes for the top two failure types; re-measure with paired comparison
-- [ ] Test whether the `"""` in `old_string` parser failure reproduces on the current wheelhouse;
-      if yes, measure how often it happens and whether the prompt rule removes it
-- [ ] Localisation skill (`skills/locate/`): stdlib-only script ranking files and symbols for the
-      issue text; measure gold-file top-5 offline on all 129 tasks before putting it in an agent
-- [ ] Skills smoke test on Kaggle: confirm `run_skill_script` works in the subprocess sandbox and
-      on the scorer (one submission)
-- [ ] One run with graph tools driven by exact symbol ids
+- [x] Graph tools offline: usable only with symbol names, a third of issues have none;
+      `search_similar_code` hits a reference file in 13/30 tasks (`scripts/graph_probe.py`)
+- [x] Text locator offline: reference file in top 5 for 22/30 tasks (`scripts/locate_probe.py`)
+- [x] Read `right_file_wrong_fix` runs; rules against the commonest causes are in the v3 prompt
+- [x] `experiments/v3`: plain prompt + shell recipes + fix rules, 28 calls / 8 min
+- [x] `experiments/v3_calls40`: same with 40 calls / 10 min
+- [x] `experiments/v3_skill`: v3 + `skills/locate` (stdlib BM25 script)
+- [ ] `gda-dev-c3`: the three v3 arms on up to 13 of the 18 tasks Budget-Fit already ran
+- [ ] If the skill arm shows the model calls skill scripts correctly: move the fix rules into a
+      second skill and test whether loading on demand beats having them in the prompt
+- [ ] Graph tools in an agent: one arm that calls `search_similar_code` on the symbol found by
+      grep, to pull in sibling implementations before editing (the `rich_3471` pattern)
+- [ ] Measure run-to-run spread before trusting any difference under 4 tasks in 18
+- [ ] `max_output_tokens` 4096 vs 8192; `thinking_budget` is settled (not binding)
+- [ ] Skills on the scorer: one submission that uses a skill script, to confirm it runs there
 - [ ] Only if traces show context exhaustion: analyzer `agent_tool` variant
 - [ ] Submit the best config; submit it a second time later to see leaderboard spread
 
-## C. LoRA (serving check by Nov 18, go/no-go Nov 21)
+## C. LoRA and RL on 31B (David's priority after B)
 
-- [ ] Inspect `dmitriigluzdov/gemma-4-serving-and-lora-verification-kit`: licence, trajectory
-      format, how the adapter was verified on the QAT checkpoint
-- [ ] Throwaway rank-4 adapter: train a few steps on the bf16 base, serve on
-      `qat-w4a16-ct` with vLLM TP=4 in a Kaggle notebook, confirm outputs change and latency
-      does not; then one scorer submission with it to prove loading there
-- [ ] `training/render.py`: trace -> training text in the exact Gemma 4 chat template with tool
-      declarations, tool calls, tool responses and thought channel, verified by round-tripping
-      against what vLLM sends (log one real request)
-- [ ] Trajectory set v1: resolved runs from our own evaluations on `train_rest` plus vetted
-      external ones; shortest successful trajectory per task; drop rejected-call turns
-- [ ] `training/train_lora.py` (PEFT, assistant-turn loss, rank 16-32, configs and seeds
-      committed); E4B first because it fits on one L4
-- [ ] E4B adapter v1: paired evaluation on `holdout30` against untuned E4B
-- [ ] If outside compute exists: 31B adapter v1, same evaluation, plus runtime check
-- [ ] More training tasks from other permissively licensed Python repositories using the
-      organisers' mining recipe; needs snapshot + wheel builder for the sandbox
+Preference order: GRPO first; expert iteration or DPO if GRPO is not feasible. Start on Kaggle,
+spend quota carefully; David looks for more compute if Kaggle runs out.
+
+- [x] Graded reward with partial credit (`gda reward`), checked on existing rollouts
+- [ ] Concurrent rollouts in the kernel: several tasks at once against one vLLM server, to
+      multiply rollouts per GPU-hour (the scorer runs one task at a time; collection need not)
+- [ ] Serving check: throwaway rank-4 adapter on `gemma-4-31b`, loaded by vLLM on the QAT
+      checkpoint with the scorer's settings; confirm outputs change and speed does not
+- [ ] Find the trainable base: is there a full-precision 31B checkpoint the QAT weights match,
+      and does a 4-bit load of it fit 4x L4 with gradients for a 14k-token trajectory?
+- [ ] `training/render.py`: trace -> exact Gemma 4 chat-template text with tool declarations,
+      calls, responses and thoughts; verified against one logged vLLM request
+- [ ] Feasibility of GRPO on Kaggle: measure seconds per optimiser step and rollouts per hour,
+      then decide GRPO vs expert iteration vs DPO from numbers
+- [ ] Rollout collection on `train` (65 tasks), 4-8 samples per task at temperature 1.0
+- [ ] First adapter (whichever method passed the feasibility check); paired evaluation on
+      `holdout` against the untuned agent
+- [ ] One scorer submission with an adapter to prove loading there
+- [ ] More training tasks from other permissively licensed repositories
 - [ ] Go/no-go: adapter in a final only with a paired win on the holdout and no runtime increase
 
 ## D. Small-model track (decide Nov 25)

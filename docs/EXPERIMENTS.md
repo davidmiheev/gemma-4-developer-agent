@@ -64,6 +64,37 @@ GPU quota: 30 h/week, L4x4 billed at 2x, so 15 L4x4-hours per week. Resets Satur
 - Graph tools are declared by Budget-Fit and were never called in 38 runs.
 - A 54-run kernel took 3.9 L4x4-hours, about 4.3 minutes per run including grading.
 
+2026-11-11, offline analysis (no GPU):
+
+- **The thinking budget is not binding.** Over 1,448 model steps of `gda-dev-c2` the median step
+  generates 113 tokens, the 99th percentile 2,009, and 4 steps reach 3,500. Raising
+  `thinking_budget` above 4,096 would change almost nothing; the agent thinks too little, not
+  too much, so v3 asks for three explicit lines of reasoning before the first edit.
+- **Scratch files hide failures.** 5-6 of 18 runs per arm leave a `repro.py` in the patch, and in
+  7 of 54 runs the patch is nothing but scratch files (new label `scratch_only`; these were
+  counted as wrong-file or right-file before). Most of them used all 28 calls without editing.
+- **What "right file, wrong fix" looks like** (three cases read in full): a feature implemented
+  halfway (`rich_3052`: parameter added, but the matched choice is not returned in its canonical
+  form); a guess at a one-line issue whose linked discussion is unreachable offline
+  (`rich_3471`: added a None check where a sibling function's helper call was missing;
+  `rich_3469`: removed a space in an unrelated element). Agent patches are also much smaller than
+  the reference in multi-file tasks (4 vs 29 lines, 3 vs 31, 6 vs 34).
+- **Graph tools (`scripts/graph_probe.py`, 30 dev tasks).** Each graph has about 2,000 nodes
+  (functions, methods, classes with source text) and only `calls` edges. All three tools take
+  symbol names, not free text; an unknown name returns an empty result with status ok.
+  10 of 30 issues contain no code-like identifier to query with. Using identifiers from the
+  issue, `search_similar_code` returns a node from a reference-patch file in 13 of 30 tasks and
+  `get_code_neighbors` in 8; a plain name match (what `grep "def NAME"` finds) does so in 8.
+  One `search_similar_code` result costs about 3,000 characters of context.
+- **Text locator (`scripts/locate_probe.py`, same 30 tasks).** BM25 of the issue text against
+  function and class sources ranks a reference-patch file first in 16 of 30 tasks, in the top 5
+  in 22 and in the top 10 in 26. The agent on its own edits a reference file in 14 of 18 runs,
+  so the locator can save early calls but will not raise the ceiling much.
+- **Graded reward (`gda reward`).** On the 54 existing runs it orders the labels as intended:
+  resolved 1.03, right file wrong fix 0.14, wrong file 0.05, scratch only and no patch 0.
+  70 of 124 tasks have exactly one failing hidden test, so the test-progress term is pass/fail
+  for more than half of the tasks.
+
 ## Decisions
 
 Record what was adopted or dropped, with the paired comparison that justified it.

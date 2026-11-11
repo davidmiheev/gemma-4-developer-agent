@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import budget, kernel, limits, pack, report, splits, tasks, traces
+from . import budget, kernel, limits, pack, report, reward, splits, tasks, traces
 
 
 def _print_report(report: pack.Report) -> None:
@@ -83,6 +83,21 @@ def _cmd_trace_stats(args: argparse.Namespace) -> int:
             print("  ".join(f"{rec.get(k)!s:>10}" if i > 2 else f"{rec.get(k)!s:<22}"
                             for i, k in enumerate(keys)))  # fmt: skip
     print(json.dumps(traces.aggregate(records), indent=2))
+    return 0
+
+
+def _cmd_reward(args: argparse.Namespace) -> int:
+    records = traces.collect(args.result_dirs, args.tasks)
+    reward.score_runs(records, args.result_dirs, reward.load_baseline(args.controls))
+    by_label: dict[str, list[float]] = {}
+    for rec in sorted(records, key=lambda r: (r["instance_id"], -r["reward"])):
+        by_label.setdefault(rec["label"], []).append(rec["reward"])
+        if args.per_run:
+            print(f"{rec['instance_id']:<18}{rec['bundle']:<20}{rec['label']:<22}"
+                  f"progress={rec['progress']:<6} reward={rec['reward']}")  # fmt: skip
+    for name, values in sorted(by_label.items(), key=lambda kv: -sum(kv[1]) / len(kv[1])):
+        print(f"{name:<22} n={len(values):<3} mean={sum(values) / len(values):.3f} "
+              f"min={min(values):.2f} max={max(values):.2f}")  # fmt: skip
     return 0
 
 
@@ -163,6 +178,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--tasks", help="tasks.jsonl, to check whether gold-patch files were edited")
     p.add_argument("--per-run", action="store_true", help="also print one line per run")
     p.set_defaults(func=_cmd_trace_stats)
+
+    p = sub.add_parser("reward", help="graded reward per run (for RL and ranking failures)")
+    p.add_argument("result_dirs", nargs="+")
+    p.add_argument("--tasks", required=True, help="tasks.jsonl")
+    p.add_argument("--controls", required=True, help="controls.jsonl of a controls run")
+    p.add_argument("--per-run", action="store_true")
+    p.set_defaults(func=_cmd_reward)
 
     p = sub.add_parser("kernel", help="build, push and fetch Kaggle evaluation kernels")
     ksub = p.add_subparsers(dest="kernel_command", required=True)

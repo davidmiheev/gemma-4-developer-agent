@@ -183,12 +183,39 @@ def analyze_trace(trace: dict[str, Any], gold_files: set[str] | None = None) -> 
     }
 
 
-def label(resolved: bool, patch_chars: int, gold_edited: bool | None) -> str:
+def patch_summary(patch: str, gold_files: set[str] | None = None) -> dict[str, Any]:
+    """Files of a collected patch, split into modified files and newly created ones.
+
+    A new file that the reference fix does not create is almost always a leftover scratch
+    script (``repro.py``); a patch made only of those contains no fix at all.
+    """
+    modified: list[str] = []
+    created: list[str] = []
+    for block in re.split(r"^diff --git ", patch, flags=re.MULTILINE)[1:]:
+        match = re.search(r"^\+\+\+ (?:b/)?(\S+)", block, re.MULTILINE)
+        if not match or match.group(1) == "/dev/null":
+            continue
+        (created if re.search(r"^new file mode", block, re.MULTILINE) else modified).append(
+            match.group(1)
+        )
+    scratch = [f for f in created if f not in (gold_files or set())]
+    return {
+        "patch_files": sorted(modified + created),
+        "scratch_files": sorted(scratch),
+        "source_edit": bool(modified) or len(created) > len(scratch),
+    }
+
+
+def label(
+    resolved: bool, patch_chars: int, gold_edited: bool | None, source_edit: bool | None = None
+) -> str:
     """Coarse failure label for one run."""
     if resolved:
         return "resolved"
     if not patch_chars:
         return "no_patch"
+    if source_edit is False:
+        return "scratch_only"
     if gold_edited is None:
         return "unresolved"
     return "right_file_wrong_fix" if gold_edited else "wrong_file"
@@ -214,8 +241,19 @@ def collect(result_dirs: list[str | Path], tasks_path: str | Path | None = None)
             if trace_path.is_file():
                 trace = json.loads(trace_path.read_text(encoding="utf-8"))
                 record.update(analyze_trace(trace, gold.get(run["instance_id"])))
+            patch_path = trace_path.parents[1] / "patches" / f"{run['instance_id']}.patch"
+            if patch_path.is_file():
+                record.update(
+                    patch_summary(
+                        patch_path.read_text(encoding="utf-8", errors="replace"),
+                        gold.get(run["instance_id"]),
+                    )
+                )
             record["label"] = label(
-                bool(run["resolved"]), run.get("patch_chars", 0), record.get("gold_edited")
+                bool(run["resolved"]),
+                run.get("patch_chars", 0),
+                record.get("gold_edited"),
+                record.get("source_edit"),
             )
             records.append(record)
     return records
@@ -261,6 +299,7 @@ def aggregate(records: list[dict]) -> dict[str, dict[str, Any]]:
             ),
             "gold_file_edited": f"{sum(bool(r['gold_edited']) for r in known)}/{len(known)}",
             "gold_file_seen": f"{sum(bool(r['gold_referenced']) for r in known)}/{len(known)}",
+            "runs_leaving_scratch_files": sum(bool(r.get("scratch_files")) for r in recs),
             "labels": dict(Counter(r["label"] for r in recs).most_common()),
         }
     return out
