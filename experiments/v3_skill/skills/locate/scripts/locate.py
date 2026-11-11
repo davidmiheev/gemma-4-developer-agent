@@ -43,7 +43,7 @@ def symbols(root):
     for folder, dirs, files in os.walk(root):
         dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
         for name in files:
-            if not name.endswith(".py") or name.startswith("test_") or name == "conftest.py":
+            if not name.endswith(".py") or name.startswith(("test_", ".")) or name == "conftest.py":
                 continue
             path = os.path.join(folder, name)
             rel = os.path.relpath(path, root)

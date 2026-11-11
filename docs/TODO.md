@@ -55,7 +55,9 @@ Order agreed with David on 2026-11-11: graph tools, limits, skill content, recip
 - [x] `experiments/v3`: plain prompt + shell recipes + fix rules, 28 calls / 8 min
 - [x] `experiments/v3_calls40`: same with 40 calls / 10 min
 - [x] `experiments/v3_skill`: v3 + `skills/locate` (stdlib BM25 script)
-- [ ] `gda-dev-c3`: the three v3 arms on up to 13 of the 18 tasks Budget-Fit already ran
+- [x] `gda-dev-c3`: v3 3/7, v3_calls40 3/7, v3_skill 0/7 (Budget-Fit 2/7 on the same tasks)
+- [ ] v4: make the agent edit earlier (first edit is at call 24 of 28) and stop writing scratch
+      files; keep 28 calls
 - [ ] If the skill arm shows the model calls skill scripts correctly: move the fix rules into a
       second skill and test whether loading on demand beats having them in the prompt
 - [ ] Graph tools in an agent: one arm that calls `search_similar_code` on the symbol found by

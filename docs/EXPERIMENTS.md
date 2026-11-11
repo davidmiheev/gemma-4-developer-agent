@@ -21,6 +21,9 @@ GPU quota: 30 h/week, L4x4 billed at 2x, so 15 L4x4-hours per week. Resets Satur
 | 2026-11-11 | `refs/budget_fit` | `225bcb2` | 18 dev tasks (`dev_order` 3-20) | 6/18 | 17/18 | 14/18 | 206 s agent | 0 (8 min cap) | 3.9 total | `gda-dev-c2`. 4 runs took longer than 270 s, 2 of them solved |
 | 2026-11-11 | `experiments/budget_fit_plain` | `225bcb2` | same 18 | 5/18 | 17/18 | 15/18 | 239 s agent | 1 | (same kernel) | Backticks removed from the prompt. Paired vs budget_fit: 2 lost, 1 gained, p=1.0 |
 | 2026-11-11 | `experiments/v2_plain` | `225bcb2` | same 18 | 4/18 | 15/18 | 10/18 | 270 s agent | 10 (4.5 min cap) | (same kernel) | Our rewritten prompt. Paired vs budget_fit: 3 lost, 1 gained, p=0.63 |
+| 2026-11-11 | `experiments/v3` | `396fb8c` | 7 of the c2 tasks | 3/7 | 6/7 | 5/7 | 254 s agent | 0 (8 min cap) | 2.3 total | `gda-dev-c3`. Budget-Fit on the same 7 tasks in c2: 2/7. Uses all 28 calls in every run |
+| 2026-11-11 | `experiments/v3_calls40` | `396fb8c` | same 7 | 3/7 | 7/7 | 5/7 | 428 s agent | 0 (10 min cap) | (same kernel) | Same 3 tasks solved as v3, 70% more time, twice the compactions |
+| 2026-11-11 | `experiments/v3_skill` | `396fb8c` | same 7 | 0/7 | 7/7 | 4/7 | 379 s agent | 1 | (same kernel) | Skill script called in 3 of 7 runs and worked; 40 malformed calls in 2 runs |
 
 ## Findings
 
@@ -94,6 +97,24 @@ GPU quota: 30 h/week, L4x4 billed at 2x, so 15 L4x4-hours per week. Resets Satur
   resolved 1.03, right file wrong fix 0.14, wrong file 0.05, scratch only and no patch 0.
   70 of 124 tasks have exactly one failing hidden test, so the test-progress term is pass/fail
   for more than half of the tasks.
+
+2026-11-11, from the 21 runs of `gda-dev-c3` (7 tasks x 3 arms; the wall limit stopped the run
+before the other 6 tasks, including the 3 whose failures the v3 rules were written from):
+
+- **v3 is at least level with Budget-Fit on these 7 tasks** (3 solved against 2; mean graded
+  reward 0.49 against 0.33), at the same run time (254 s against 250 s). Seven tasks cannot show
+  more than that.
+- **More tool calls bought nothing.** With 40 calls the agent solved the same 3 tasks, took 428 s
+  instead of 254 s and was compacted twice as often. It spends whatever cap it is given: every
+  v3 run used all 28 calls, every 40-call run but one used all 40.
+- **The agent ignores "edit early" and "no scratch files".** The first source edit comes at call
+  24-25 in both v3 arms (Budget-Fit: call 15), and 3 of 7 runs still leave a `repro.py`. Traces
+  show the same grep repeated with small variations in the first calls.
+- **The skill mechanism works, the skill arm did not.** `run_skill_script` was called correctly
+  in 3 of 7 runs, despite the prompt saying it must be the first call, and returned a correct
+  ranking (plus one stray temporary file, now filtered). The arm solved 0 of 7 and two runs
+  produced 40 malformed calls between them. Whether the skill text and extra tool declarations
+  caused that or it is task noise needs a repeat; as measured, the skill is a net loss.
 
 ## Decisions
 
