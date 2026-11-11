@@ -26,24 +26,23 @@ and record results in [EXPERIMENTS.md](EXPERIMENTS.md).
       the runtime, so `PER_TASK_OVERHEAD_MINUTES` / `STARTUP_MINUTES` stay at community values
       until our own evaluation kernel measures them
 
-## A. Evaluation loop (target Nov 13)
+## A. Evaluation loop
 
-- [ ] `scripts/fetch_data.sh` locally; read `sandbox/setup.py` and the installed `swegemma`
-      sources (`scripts/inference.py`, `harness/agent_runner.py`, `tools/`) to confirm the brief
-- [ ] Kaggle kernel `kaggle/eval/` (script + `kernel-metadata.json`, L4x4, internet off) that
-      takes a submission dataset and a task-id list, runs `Evaluator` one task per process, and
-      saves `task_results.jsonl`, patches, traces, logs
-- [ ] Scorer-like sandbox: reproduce the 127/129 gold-patch pass rate (thread 751487 notebook and
-      its wheels/pythons datasets); save the list of tasks that pass the control
-- [ ] Empty-patch control: every dev task must fail without a patch
-- [ ] Fix the task splits in `splits/`: `dev30` (stratified by repo and gold-patch size),
-      `holdout30`, `train_rest`; commit the id lists only
-- [ ] `gda trace-stats`: per-task and aggregate process metrics from traces (non-empty patch,
-      gold-file hit, time and calls to first edit, rejected tool calls, tokens per call,
-      timeouts, session end reason) and a failure label per task
-- [ ] `gda compare A B`: paired per-task table and McNemar counts for two result directories
-- [ ] Upload path for submissions as a private Kaggle dataset so kernels can read them
-- [ ] Run baseline twice on `dev30` to measure our own run-to-run spread
+- [x] Read the installed `swegemma` sources: `install_test_dependencies` is a no-op for the
+      subprocess sandbox, which is why a stock notebook fails most gold patches
+- [x] `kaggle/eval_kernel.py` + `gda kernel`: controls and agent modes, pushed with the Kaggle CLI
+- [x] Scorer-like sandbox reproduced: gold patches pass on 127/129 (`gda-controls-all`, CPU, 25 min)
+- [x] Empty-patch control: 2 tasks pass with no patch (`fastapi_14077`, `fastapi_14851`) and are
+      excluded; 125 gradable tasks
+- [x] `splits/`: `dev` 30, `holdout` 30, `train` 65, plus `dev_order.txt` for chunked runs
+- [x] `gda report` (paired comparison, exact McNemar) and `gda trace-stats` (process metrics)
+- [x] Agent mode proven end to end on L4x4 (`gda-dev-c1`): startup about 8 min
+- [ ] First three-arm run on 18 dev tasks (`gda-dev-c2`): `refs/budget_fit`,
+      `experiments/budget_fit_plain`, `experiments/v2_plain`
+- [ ] Measure our own run-to-run spread: same bundle twice on the same tasks (`--repeats 2`)
+- [ ] Find out whether the scorer's agent phase runs in Docker or the subprocess sandbox (ask on
+      the forum if nobody has); it decides how much the agent can trust its own test runs
+- [ ] LoRA bundles in the kernel: attach adapters as a private Kaggle dataset
 
 ## B. Agent engineering without training (target Nov 17)
 
