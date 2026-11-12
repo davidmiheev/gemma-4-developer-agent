@@ -10,6 +10,7 @@ GPU quota: 30 h/week, L4x4 billed at 2x, so 15 L4x4-hours per week. Resets Satur
 | Date (UTC) | Submission dir | Git commit | Zip sha256 (first 12) | Model / adapter | Cap (min) / calls | Runtime (h) | Public score | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 2026-11-10 23:46 | `baseline_31b` | `dc6b101` | `466baebd9f10` | 31B / none | 4.5 / 40 | under 12 (queue + run; exact runtime not exposed) | 0.15 | Kaggle ref 58217293. First submission; ran and scored without a pre-check. About 9 of ~58 public tasks |
+| 2026-11-12 00:19 | `v4_graph` | `d7435f6` | `12b4b2e10229` | 31B / none | 5.3 / 28 | pending | pending | Kaggle ref 58254791. Edit-first prompt, no `write_file`, one `search_similar_code` call. Not run locally first (GPU quota spent) |
 
 ## Local evaluations
 
