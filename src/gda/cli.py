@@ -112,8 +112,17 @@ def _cmd_kernel(args: argparse.Namespace) -> int:
     if args.kernel_command == "controls":
         config = kernel.controls_config(task_ids, args.concurrency)
     else:
+        overrides = {}
+        for item in args.eval_override or []:
+            key, _, value = item.partition("=")
+            overrides[key] = float(value)
         config = kernel.agent_config(
-            args.submission_dirs, task_ids, args.repeats, args.max_wall_minutes
+            args.submission_dirs,
+            task_ids,
+            args.repeats,
+            args.max_wall_minutes,
+            concurrency=args.rollout_concurrency,
+            eval_overrides=overrides,
         )
     out = kernel.build(args.slug, config, args.accelerator, owner=args.owner)
     n_tasks = len(task_ids) if task_ids else "all"
@@ -204,6 +213,18 @@ def main(argv: list[str] | None = None) -> int:
     add_build_args(kp, "l4x4")
     kp.add_argument("--repeats", type=int, default=1)
     kp.add_argument("--max-wall-minutes", type=float, help="stop starting new tasks after this")
+    kp.add_argument(
+        "--rollout-concurrency",
+        type=int,
+        default=1,
+        help="tasks run at once against the server (1 = like the scorer; more = cheap rollouts)",
+    )
+    kp.add_argument(
+        "--eval-override",
+        action="append",
+        metavar="KEY=VALUE",
+        help="override an eval_config value for every bundle, e.g. max_time_minutes=30",
+    )
     for name, text in (("status", "show a kernel's run status"), ("fetch", "download outputs")):
         kp = ksub.add_parser(name, help=text)
         kp.add_argument("slug")

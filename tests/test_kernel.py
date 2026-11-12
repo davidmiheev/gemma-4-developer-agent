@@ -60,3 +60,22 @@ def test_read_task_ids_skips_comments_and_blanks(tmp_path):
     path.write_text("# dev split\nrich_1\n\nfastapi_2  # note\n")
     assert kernel.read_task_ids(path) == ["rich_1", "fastapi_2"]
     assert kernel.read_task_ids(None) is None
+
+
+def test_agent_config_carries_rollout_settings():
+    config = kernel.agent_config(
+        [REPO / "submissions" / "baseline_31b"],
+        ["a"],
+        concurrency=6,
+        eval_overrides={"max_time_minutes": 30},
+    )
+    assert config["concurrency"] == 6
+    assert config["eval_overrides"] == {"max_time_minutes": 30}
+    assert kernel.agent_config([REPO / "submissions" / "baseline_31b"], None)["concurrency"] == 1
+
+
+def test_small_adapter_weights_are_embedded_as_base64():
+    files, report = kernel.load_bundle(REPO / "submissions" / "lora_check")
+    blob = files["adapters/identity/adapter_model.safetensors"]
+    assert set(blob) == {"b64"} and len(base64.b64decode(blob["b64"])) > 1000
+    assert report.adapters == {"identity"}

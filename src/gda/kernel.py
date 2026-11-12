@@ -38,6 +38,7 @@ MODEL_SOURCE = "google/gemma-4/Other/{model}/2"
 # name -> (machine_shape, enable_gpu). L4x4 is billed at twice the GPU quota rate.
 ACCELERATORS = {"l4x4": ("NvidiaL4", True), "t4x2": ("NvidiaTeslaT4", True), "cpu": (None, False)}
 TEXT_SUFFIXES = {".yaml", ".yml", ".md", ".txt", ".py", ".json"}
+MAX_EMBEDDED_BINARY_BYTES = 4 * 1024 * 1024  # small test adapters only
 
 
 def read_task_ids(path: str | Path | None) -> list[str] | None:
@@ -47,7 +48,7 @@ def read_task_ids(path: str | Path | None) -> list[str] | None:
     return [i for i in ids if i]
 
 
-def load_bundle(submission_dir: str | Path) -> tuple[dict[str, str], pack.Report]:
+def load_bundle(submission_dir: str | Path) -> tuple[dict[str, Any], pack.Report]:
     """Validate a submission directory and return its files as text."""
     report = pack.validate(submission_dir)
     if not report.ok:
@@ -55,12 +56,16 @@ def load_bundle(submission_dir: str | Path) -> tuple[dict[str, str], pack.Report
     root = Path(submission_dir)
     files: dict[str, str] = {}
     for path in sorted(p for p in root.rglob("*") if p.is_file()):
+        rel = path.relative_to(root).as_posix()
         if path.suffix.lower() not in TEXT_SUFFIXES:
-            raise ValueError(
-                f"{path}: only text files can be embedded in a kernel; LoRA weights need to be "
-                "attached as a Kaggle dataset (not implemented yet)"
-            )
-        files[path.relative_to(root).as_posix()] = path.read_text(encoding="utf-8")
+            if path.stat().st_size > MAX_EMBEDDED_BINARY_BYTES:
+                raise ValueError(
+                    f"{path}: too large to embed in a kernel; attach real LoRA weights as a "
+                    "Kaggle dataset (not implemented yet)"
+                )
+            files[rel] = {"b64": base64.b64encode(path.read_bytes()).decode("ascii")}
+            continue
+        files[rel] = path.read_text(encoding="utf-8")
     return files, report
 
 
@@ -73,8 +78,16 @@ def agent_config(
     task_ids: list[str] | None,
     repeats: int = 1,
     max_wall_minutes: float | None = None,
+    concurrency: int = 1,
+    eval_overrides: dict[str, float] | None = None,
 ) -> dict[str, Any]:
-    bundles: dict[str, dict[str, str]] = {}
+    """Config for agent mode.
+
+    ``concurrency`` above 1 runs several tasks against the model server at once. That is for
+    collecting rollouts cheaply; run times then say nothing about the scorer, so pair it with
+    ``eval_overrides`` that lift the time cap (``{"max_time_minutes": 30}``).
+    """
+    bundles: dict[str, dict[str, Any]] = {}
     models: set[str] = set()
     for sub in submission_dirs:
         name = Path(sub).resolve().name
@@ -91,6 +104,8 @@ def agent_config(
         "model": models.pop(),
         "repeats": repeats,
         "max_wall_minutes": max_wall_minutes,
+        "concurrency": concurrency,
+        "eval_overrides": eval_overrides or {},
     }
 
 

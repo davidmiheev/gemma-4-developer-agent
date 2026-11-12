@@ -24,3 +24,4 @@ __pycache__/
 kaggle.json
 .env
 .ipynb_checkpoints/
+!submissions/lora_check/adapters/identity/adapter_model.safetensors

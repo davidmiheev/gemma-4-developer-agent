@@ -1,0 +1,14 @@
+# lora_check: v4_graph unchanged plus an adapter whose lora_B is all zeros. The model's
+# outputs are identical to the base model; this only tests that the scorer loads adapters.
+name: swe_agent
+model: gemma-4-31b-it-qat-w4a16-ct
+adapter: identity
+instruction: !include prompts/system.md
+tools:
+  - run_command
+  - read_file
+  - edit_file
+  - search_similar_code
+  - get_status
+  - submit_patch
+generate_content_config: !include configs/sampling.yaml

@@ -503,7 +503,10 @@ def run_agents() -> None:
         shutil.rmtree(folder, ignore_errors=True)
         for rel, text in files.items():
             (folder / rel).parent.mkdir(parents=True, exist_ok=True)
-            (folder / rel).write_text(text, encoding="utf-8")
+            if isinstance(text, dict):  # small binary file (test adapter weights)
+                (folder / rel).write_bytes(base64.b64decode(text["b64"]))
+            else:
+                (folder / rel).write_text(text, encoding="utf-8")
         validate_directory(folder, limits=LIMITS)  # the scorer's own structural validator
         bundles[name] = folder
         log(f"bundle {name}: official validate_directory OK")
@@ -521,27 +524,38 @@ def run_agents() -> None:
         "gemma-4-12b-it-qat-w4a16-ct": ("--hf-overrides", '{"architectures": ["Gemma4ForCausalLM"], "model_type": "gemma4"}'),
     }.get(model_name, ())
 
+    lora_modules = {}
+    for folder in bundles.values():
+        for adapter_dir in sorted((folder / "adapters").glob("*/")):
+            if (adapter_dir / "adapter_config.json").is_file():
+                if lora_modules.get(adapter_dir.name, str(adapter_dir)) != str(adapter_dir):
+                    log(f"adapter name {adapter_dir.name} is used by two bundles; the first one is served")
+                lora_modules.setdefault(adapter_dir.name, str(adapter_dir))
+    log(f"adapters served: {sorted(lora_modules) or 'none'}")
+
     start = time.time()
     server = VllmServer(
         VllmConfig(
             model=str(model_path), port=8000, host="127.0.0.1", tool_call_parser="gemma4", reasoning_parser="gemma4",
             max_model_len=32768,
             dtype="bfloat16" if (torch.cuda.is_available() and torch.cuda.is_bf16_supported()) else "auto",
-            gpu_memory_utilization=0.90, enable_auto_tool_choice=True, enable_lora=False, max_loras=1,
+            gpu_memory_utilization=0.90, enable_auto_tool_choice=True, enable_lora=bool(lora_modules), max_loras=1,
             max_lora_rank=128, scheduler_reserve_full_isl=False, tensor_parallel_size=tp_size,
             startup_timeout=60 * 20, extra_args=extra_args,
-        )
+        ),
+        lora_modules=lora_modules or None,
     )
     server.start()
     startup_seconds = round(time.time() - start, 1)
     log(f"vLLM ready in {startup_seconds}s")
     models = server.create_model_registry(aliases=[model_name], model_prefix="openai/", api_key="EMPTY")
 
+    install_call_capture()
     runs_path = OUT / "runs.jsonl"
     meta = {
         "model": model_name, "gpus": gpu_names, "tensor_parallel": tp_size, "vllm_startup_seconds": startup_seconds,
         "harness_install_seconds": INSTALL_SECONDS, "bundles": {}, "task_ids": TASK_IDS, "repeats": int(CONFIG.get("repeats", 1)),
-        "swegemma": getattr(swegemma, "__version__", "?"),
+        "swegemma": getattr(swegemma, "__version__", "?"), "adapters": sorted(lora_modules), "concurrency": int(CONFIG.get("concurrency", 1)),
     }
     try:
         for rep in range(int(CONFIG.get("repeats", 1))):
@@ -549,46 +563,63 @@ def run_agents() -> None:
             for name, folder in bundles.items():
                 cfg_file = next((folder / n for n in ("eval_config.yaml", "eval_config.yml") if (folder / n).is_file()), None)
                 raw = (yaml.safe_load(cfg_file.read_text()) or {}) if cfg_file else {}
-                evaluation = raw.get("evaluation", raw)
+                evaluation = {**raw.get("evaluation", raw), **(CONFIG.get("eval_overrides") or {})}
                 meta["bundles"][name] = evaluation
                 evaluators[name] = make_evaluator(make_config(OUT / "eval" / name / f"r{rep}", folder, models, evaluation))
                 results[name] = []
-            for index, task_id in enumerate(TASK_IDS, 1):
-                for name, evaluator in evaluators.items():
-                    if out_of_time():
-                        log("wall limit reached; stopping before the next task")
-                        raise WallLimit
-                    CURRENT_TASK.set(task_id)
-                    task = TASKS[task_id]
-                    config = evaluator.config
-                    ctx = SwegemmaContext(
-                        docker_manager=evaluator.docker, container_id="", problem_statement=task.problem_statement,
-                        hints_text=getattr(task, "hints_text", "") or "", task=task, repo=task.repo,
-                        graph_dir=config.graph_dir, embeddings_dir=config.embeddings_dir,
-                        budget=config.budget, harness=config.harness,
-                    )
-                    begin = time.time()
-                    row = {"bundle": name, "rep": rep, "instance_id": task_id, "repo": task.repo}
-                    try:
-                        coro = evaluator.evaluate_task(task=task, task_index=index, total_tasks=len(TASK_IDS), context=ctx)
-                        res = POOL.submit(lambda c=coro, t=task_id: _run_with_task(c, t)).result()
+            # The scorer runs one task at a time. For collecting rollouts, several tasks can
+            # share the server: vLLM batches their requests, so throughput rises several-fold.
+            # Per-task wall time then no longer matches the scorer; use call caps, not time caps.
+            workers = max(1, int(CONFIG.get("concurrency", 1)))
+            lock = threading.Lock()
+
+            def run_one(index, task_id, name, evaluator, rep=rep, results=results):
+                if out_of_time():
+                    return
+                CURRENT_TASK.set(task_id)
+                CURRENT_RUN.set((name, rep, task_id))
+                task = TASKS[task_id]
+                config = evaluator.config
+                ctx = SwegemmaContext(
+                    docker_manager=evaluator.docker, container_id="", problem_statement=task.problem_statement,
+                    hints_text=getattr(task, "hints_text", "") or "", task=task, repo=task.repo,
+                    graph_dir=config.graph_dir, embeddings_dir=config.embeddings_dir,
+                    budget=config.budget, harness=config.harness,
+                )
+                begin = time.time()
+                row = {"bundle": name, "rep": rep, "instance_id": task_id, "repo": task.repo}
+                try:
+                    coro = evaluator.evaluate_task(task=task, task_index=index, total_tasks=len(TASK_IDS), context=ctx)
+                    res = asyncio.run(coro)
+                    with lock:
                         results[name].append(res)
                         append_task_result(res, config.results_dir, list(results[name]))
-                        row.update(resolved=bool(res.resolved), exit_code=res.test_exit_code, error=res.error,
-                                   patch_chars=len(res.agent_patch or ""))
-                    except Exception as exc:
-                        row.update(resolved=False, exit_code=None, error=f"{type(exc).__name__}: {exc}", patch_chars=0)
-                        log(traceback.format_exc()[-2000:])
-                    row.update(
-                        total_seconds=round(time.time() - begin, 1),
-                        agent_seconds=round(float(getattr(ctx, "agent_elapsed_seconds", 0.0) or 0.0), 1),
-                        tool_calls=ctx.tool_calls_used, llm_calls=ctx.llm_calls_used,
-                        patch_submitted=bool(ctx.patch_submitted), total_tokens=int(getattr(ctx, "total_tokens", 0) or 0),
-                    )
+                    row.update(resolved=bool(res.resolved), exit_code=res.test_exit_code, error=res.error,
+                               patch_chars=len(res.agent_patch or ""))
+                except Exception as exc:
+                    row.update(resolved=False, exit_code=None, error=f"{type(exc).__name__}: {exc}", patch_chars=0)
+                    log(traceback.format_exc()[-2000:])
+                row.update(
+                    total_seconds=round(time.time() - begin, 1),
+                    agent_seconds=round(float(getattr(ctx, "agent_elapsed_seconds", 0.0) or 0.0), 1),
+                    tool_calls=ctx.tool_calls_used, llm_calls=ctx.llm_calls_used,
+                    patch_submitted=bool(ctx.patch_submitted), total_tokens=int(getattr(ctx, "total_tokens", 0) or 0),
+                )
+                with lock:
                     append_jsonl(runs_path, row)
-                    log(f"[{index}/{len(TASK_IDS)}] r{rep} {name} {task_id}: resolved={row['resolved']} "
-                        f"agent={row['agent_seconds']}s total={row['total_seconds']}s calls={row['tool_calls']} "
-                        f"llm={row['llm_calls']} patch={row['patch_chars']}")
+                log(f"[{index}/{len(TASK_IDS)}] r{rep} {name} {task_id}: resolved={row['resolved']} "
+                    f"agent={row['agent_seconds']}s total={row['total_seconds']}s calls={row['tool_calls']} "
+                    f"llm={row['llm_calls']} patch={row['patch_chars']}")
+
+            jobs = [(index, task_id, name, evaluator) for index, task_id in enumerate(TASK_IDS, 1)
+                    for name, evaluator in evaluators.items()]
+            # Each job gets its own thread and event loop, as in controls mode.
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                for future in [pool.submit(run_one, *job) for job in jobs]:
+                    future.result()
+            if out_of_time():
+                log("wall limit reached; remaining tasks were skipped")
+                raise WallLimit
     except WallLimit:
         pass
     finally:
@@ -602,6 +633,80 @@ def run_agents() -> None:
         if (OUT / "eval").is_dir():  # one archive downloads far faster than thousands of files
             shutil.make_archive(str(OUT / "eval"), "zip", root_dir=OUT / "eval")
             shutil.rmtree(OUT / "eval", ignore_errors=True)
+
+
+CURRENT_RUN: contextvars.ContextVar = contextvars.ContextVar("gda_run", default=None)
+_CAPTURE_LOCK = threading.Lock()
+_CAPTURED_IDS: set = set()
+
+
+def _plain(value):
+    """Best-effort conversion of litellm / pydantic objects to JSON-ready data."""
+    for attr in ("model_dump", "dict"):
+        if hasattr(value, attr):
+            try:
+                return getattr(value, attr)()
+            except Exception:
+                pass
+    return value
+
+
+def record_llm_call(kwargs, response) -> None:
+    """Append one model call (exact request messages, tools, reply) to the run's capture file."""
+    try:
+        run = CURRENT_RUN.get()
+        response_id = getattr(response, "id", None)
+        with _CAPTURE_LOCK:
+            if response_id and response_id in _CAPTURED_IDS:
+                return  # the sync and the async callback can both fire for one call
+            _CAPTURED_IDS.add(response_id)
+        message = _plain(response.choices[0].message) if getattr(response, "choices", None) else {}
+        message = message if isinstance(message, dict) else {}
+        optional = kwargs.get("optional_params") or {}
+        row = {
+            "ts": time.time(), "run": list(run) if run else None, "model": kwargs.get("model"),
+            "messages": [_plain(m) for m in (kwargs.get("messages") or [])],
+            "tools": optional.get("tools") or kwargs.get("tools"),
+            "params": {k: optional.get(k) for k in ("temperature", "top_p", "max_tokens", "max_completion_tokens", "extra_body") if k in optional},
+            "response": {
+                "content": message.get("content"), "reasoning_content": message.get("reasoning_content"),
+                "tool_calls": message.get("tool_calls"),
+                "finish_reason": getattr(response.choices[0], "finish_reason", None) if getattr(response, "choices", None) else None,
+            },
+            "usage": _plain(getattr(response, "usage", None)),
+        }
+        if run:
+            path = OUT / "eval" / run[0] / f"r{run[1]}" / "llm_calls" / f"{run[2]}.jsonl"
+        else:
+            path = OUT / "eval" / "unassigned_llm_calls.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with _CAPTURE_LOCK, path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
+    except Exception as exc:  # capture must never break a run
+        log(f"llm call capture failed: {type(exc).__name__}: {exc}")
+
+
+def install_call_capture() -> None:
+    if CONFIG.get("capture_calls", True) is False:
+        return
+    try:
+        import litellm
+        from litellm.integrations.custom_logger import CustomLogger
+
+        class Capture(CustomLogger):
+            def log_success_event(self, kwargs, response_obj, start_time, end_time):
+                # Runs in a worker thread without our context for async calls; the async
+                # hook below handles those. Only record genuinely synchronous calls here.
+                if CURRENT_RUN.get() is not None:
+                    record_llm_call(kwargs, response_obj)
+
+            async def async_log_success_event(self, kwargs, response_obj, start_time, end_time):
+                record_llm_call(kwargs, response_obj)
+
+        litellm.callbacks = [*list(getattr(litellm, "callbacks", []) or []), Capture()]
+        log("llm call capture installed")
+    except Exception as exc:
+        log(f"llm call capture not installed: {type(exc).__name__}: {exc}")
 
 
 def _run_with_task(coro, task_id: str):
