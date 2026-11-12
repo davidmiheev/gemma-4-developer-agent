@@ -74,10 +74,13 @@ Preference order: GRPO first; expert iteration or DPO if GRPO is not feasible. S
 spend quota carefully; David looks for more compute if Kaggle runs out.
 
 - [x] Graded reward with partial credit (`gda reward`), checked on existing rollouts
-- [ ] Concurrent rollouts in the kernel: several tasks at once against one vLLM server, to
-      multiply rollouts per GPU-hour (the scorer runs one task at a time; collection need not)
-- [ ] Serving check: throwaway rank-4 adapter on `gemma-4-31b`, loaded by vLLM on the QAT
-      checkpoint with the scorer's settings; confirm outputs change and speed does not
+- [x] Concurrent rollouts in the kernel (`--rollout-concurrency`): 2.2x throughput at 4;
+      try 8 and a single shared event loop
+- [x] Request capture and `gda.sft` examples with exact context
+- [x] Serving check in our kernel: zero-delta adapter loads on the QAT 31B, 4x L4
+- [ ] Serving check on the scorer: submit `submissions/lora_check` (needs David's go-ahead)
+- [ ] Look at dmitriigluzdov/gemma-4-serving-and-lora-verification-kit: 1,670 resolved
+      trajectories in the competition format; check licences and quality, decide on its use
 - [ ] Find the trainable base: is there a full-precision 31B checkpoint the QAT weights match,
       and does a 4-bit load of it fit 4x L4 with gradients for a 14k-token trajectory?
 - [ ] `training/render.py`: trace -> exact Gemma 4 chat-template text with tool declarations,

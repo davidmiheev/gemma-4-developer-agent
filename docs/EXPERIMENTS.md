@@ -117,6 +117,25 @@ before the other 6 tasks, including the 3 whose failures the v3 rules were writt
   produced 40 malformed calls between them. Whether the skill text and extra tool declarations
   caused that or it is task noise needs a repeat; as measured, the skill is a net loss.
 
+2026-11-12, smoke run `gda-smoke-lora` (2 tasks x `v4_graph` and `lora_check`, 4 at once,
+15 minutes of L4x4; too small for rates, these are mechanics):
+
+- **Adapter serving works on the quantised 31B with the scorer's server settings and 4 GPUs.**
+  The zero-delta adapter loaded, was addressed as its own model name, and the `lora_check` arm
+  solved one of its two tasks. Server start took 428 s with LoRA enabled (348-386 s without).
+- **Request capture works.** 79 of 79 model calls were stored with exact messages, tool
+  declarations, sampling parameters and replies, including the context after a compaction.
+  `gda.sft` turns them into training examples with exact context.
+- **Four tasks at once gave about 2.2 times the throughput** (0.24 tool calls per second across
+  the four runs against 0.11 for one run alone). Each run is about twice as slow, so three of
+  four hit the 6 minute cap; rollout collection needs call caps only. litellm logs
+  "bound to a different event loop" errors from its logging worker with one loop per thread;
+  results were unaffected, but a single shared loop would be cleaner.
+- **`v4_graph` does not behave as designed.** In all four runs `search_similar_code` was never
+  called, and the first source edit came at call 21 in the one run that got that far, not by
+  call 10. Prompt instructions about call order are ignored. What did work: without
+  `write_file` there were no scratch files; checks ran as inline Python.
+
 ## Decisions
 
 Record what was adopted or dropped, with the paired comparison that justified it.
