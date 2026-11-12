@@ -69,6 +69,13 @@ def load_bundle(submission_dir: str | Path) -> tuple[dict[str, Any], pack.Report
     return files, report
 
 
+def compile_config(submission_dirs: list[str | Path]) -> dict[str, Any]:
+    """Config for compile mode: build each bundle with the official compiler, on CPU, no model."""
+    config = agent_config(submission_dirs, None)
+    config["mode"] = "compile"
+    return config
+
+
 def controls_config(task_ids: list[str] | None, concurrency: int) -> dict[str, Any]:
     return {"mode": "controls", "task_ids": task_ids, "concurrency": concurrency}
 

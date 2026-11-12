@@ -491,12 +491,8 @@ def run_controls() -> None:
 # --------------------------------------------------------------------------- agent mode
 
 
-def run_agents() -> None:
-    import litellm
-    import torch
-    from adk_submission import VllmConfig, VllmServer
-
-    litellm.drop_params = True
+def write_bundles() -> dict[str, Path]:
+    """Materialise the embedded bundles and run the scorer's structural validator on each."""
     bundles: dict[str, Path] = {}
     for name, files in CONFIG["bundles"].items():
         folder = SCRATCH / "agents" / name
@@ -507,9 +503,76 @@ def run_agents() -> None:
                 (folder / rel).write_bytes(base64.b64decode(text["b64"]))
             else:
                 (folder / rel).write_text(text, encoding="utf-8")
-        validate_directory(folder, limits=LIMITS)  # the scorer's own structural validator
+        validate_directory(folder, limits=LIMITS)
         bundles[name] = folder
         log(f"bundle {name}: official validate_directory OK")
+    return bundles
+
+
+def describe_agent(agent, depth: int = 0) -> list[dict]:
+    """Flat description of a compiled agent tree: class, tools, sub-agents."""
+    tools = []
+    for tool in getattr(agent, "tools", None) or []:
+        tools.append(getattr(tool, "name", None) or getattr(tool, "__name__", None) or type(tool).__name__)
+    rows = [{
+        "depth": depth, "name": getattr(agent, "name", "?"), "class": type(agent).__name__,
+        "tools": tools, "output_key": getattr(agent, "output_key", None),
+        "model": str(getattr(getattr(agent, "model", None), "model", getattr(agent, "model", None))),
+    }]
+    for sub in getattr(agent, "sub_agents", None) or []:
+        rows.extend(describe_agent(sub, depth + 1))
+    return rows
+
+
+def run_compile() -> None:
+    """Compile every bundle with the official compiler. No model, no GPU; runs on the CPU machine."""
+    from adk_submission import compile_submission
+    from google.adk.models.lite_llm import LiteLlm
+
+    def stub(name: str):
+        return LiteLlm(model=f"openai/{name}", api_base="http://127.0.0.1:9/v1", api_key="EMPTY")
+
+    task_id = (TASK_IDS or sorted(TASKS))[0]
+    task = TASKS[task_id]
+    report = {}
+    for name, folder in write_bundles().items():
+        row = {"ok": False}
+        try:
+            cfg_file = next((folder / n for n in ("eval_config.yaml", "eval_config.yml") if (folder / n).is_file()), None)
+            raw = (yaml.safe_load(cfg_file.read_text()) or {}) if cfg_file else {}
+            models = ModelRegistry()
+            models.register(CONFIG["model"], stub(CONFIG["model"]))
+            for adapter_dir in sorted((folder / "adapters").glob("*/")):
+                models.register(adapter_dir.name, stub(adapter_dir.name))
+            config = make_config(OUT / "compile" / name, folder, models, raw.get("evaluation", raw))
+            evaluator = make_evaluator(config)
+            ctx = SwegemmaContext(
+                docker_manager=evaluator.docker, container_id="", problem_statement=task.problem_statement,
+                hints_text="", task=task, repo=task.repo, graph_dir=config.graph_dir,
+                embeddings_dir=config.embeddings_dir, budget=config.budget, harness=config.harness,
+            )
+            agent = compile_submission(
+                submission_dir=config.submission_dir, tool_registry=ctx.create_tools(), model_registry=config.models,
+                limits=config.limits, generation_constraints=config.generation_constraints,
+                adapter_manifest=config.adapter_manifest,
+                adapter_resolver_fn=lambda base, info, m=config.models: agent_runner.resolve_swegemma_adapter(base, info, m),
+            )
+            row.update(ok=True, tree=describe_agent(agent))
+            log(f"bundle {name}: compile_submission OK -> {json.dumps(row['tree'])[:600]}")
+        except Exception as exc:
+            row.update(error=f"{type(exc).__name__}: {exc}", traceback=traceback.format_exc()[-3000:])
+            log(f"bundle {name}: COMPILE FAILED {row['error']}")
+        report[name] = row
+    write_json(OUT / "compile_report.json", report)
+
+
+def run_agents() -> None:
+    import litellm
+    import torch
+    from adk_submission import VllmConfig, VllmServer
+
+    litellm.drop_params = True
+    bundles = write_bundles()
 
     model_name = CONFIG["model"]
     model_cfg = glob.glob(f"/kaggle/input/**/{model_name}/**/config.json", recursive=True)
@@ -738,6 +801,8 @@ try:
         run_controls()
     elif MODE == "agent":
         run_agents()
+    elif MODE == "compile":
+        run_compile()
     else:
         raise SystemExit(f"GDA_FATAL unknown mode {MODE!r}")
     log("GDA_DONE")

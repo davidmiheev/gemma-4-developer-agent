@@ -65,7 +65,9 @@ Order agreed with David on 2026-11-11: graph tools, limits, skill content, recip
 - [ ] Measure run-to-run spread before trusting any difference under 4 tasks in 18
 - [ ] `max_output_tokens` 4096 vs 8192; `thinking_budget` is settled (not binding)
 - [ ] Skills on the scorer: one submission that uses a skill script, to confirm it runs there
-- [ ] Only if traces show context exhaustion: analyzer `agent_tool` variant
+- [x] `experiments/two_stage`: locator (cannot edit) then fixer; compiles officially
+- [ ] Run `two_stage` against Budget-Fit and v3 on unseen dev tasks
+- [ ] Temperature 1.0 with top-k 64 (Google's default) against 0.2 on the same prompt
 - [ ] Submit the best config; submit it a second time later to see leaderboard spread
 
 ## C. LoRA and RL on 31B (David's priority after B)
@@ -79,8 +81,10 @@ spend quota carefully; David looks for more compute if Kaggle runs out.
 - [x] Request capture and `gda.sft` examples with exact context
 - [x] Serving check in our kernel: zero-delta adapter loads on the QAT 31B, 4x L4
 - [ ] Serving check on the scorer: submit `submissions/lora_check` (needs David's go-ahead)
-- [ ] Look at dmitriigluzdov/gemma-4-serving-and-lora-verification-kit: 1,670 resolved
-      trajectories in the competition format; check licences and quality, decide on its use
+- [x] Audit the public trajectory kit; native tier (103 Gemma trajectories) is usable as is
+- [x] `training/render.py` (exact), `training/data.py` (packing), `training/train_lora.py`
+- [ ] Decide with David whether the Qwen3-Coder tiers may be used (teacher policy)
+- [ ] Kernel mode for training on Kaggle: attach the kit and the bf16 31B checkpoint
 - [ ] Find the trainable base: is there a full-precision 31B checkpoint the QAT weights match,
       and does a 4-bit load of it fit 4x L4 with gradients for a 14k-token trajectory?
 - [ ] `training/render.py`: trace -> exact Gemma 4 chat-template text with tool declarations,

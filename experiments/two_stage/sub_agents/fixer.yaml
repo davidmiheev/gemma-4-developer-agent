@@ -1,0 +1,10 @@
+name: fixer
+model: gemma-4-31b-it-qat-w4a16-ct
+description: Edits the source according to the location report, checks the change and submits.
+instruction: !include ../prompts/fixer.md
+tools:
+  - read_file
+  - edit_file
+  - run_command
+  - submit_patch
+generate_content_config: !include ../configs/sampling.yaml

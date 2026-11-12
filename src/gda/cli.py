@@ -108,6 +108,12 @@ def _cmd_kernel(args: argparse.Namespace) -> int:
     if args.kernel_command == "fetch":
         print(f"outputs in {kernel.fetch(args.slug, owner=args.owner)}")
         return 0
+    if args.kernel_command == "compile":
+        config = kernel.compile_config(args.submission_dirs)
+        out = kernel.build(args.slug, config, "cpu", owner=args.owner)
+        print(f"built {out} (mode=compile, accelerator=cpu)")
+        print(kernel.push(out) if args.push else f"push with: kaggle kernels push -p {out}")
+        return 0
     task_ids = kernel.read_task_ids(args.tasks_file)
     if args.kernel_command == "controls":
         config = kernel.controls_config(task_ids, args.concurrency)
@@ -225,6 +231,11 @@ def main(argv: list[str] | None = None) -> int:
         metavar="KEY=VALUE",
         help="override an eval_config value for every bundle, e.g. max_time_minutes=30",
     )
+    kp = ksub.add_parser("compile", help="compile bundles with the official compiler (CPU, free)")
+    kp.add_argument("submission_dirs", nargs="+")
+    kp.add_argument("--slug", required=True)
+    kp.add_argument("--owner")
+    kp.add_argument("--push", action="store_true")
     for name, text in (("status", "show a kernel's run status"), ("fetch", "download outputs")):
         kp = ksub.add_parser(name, help=text)
         kp.add_argument("slug")

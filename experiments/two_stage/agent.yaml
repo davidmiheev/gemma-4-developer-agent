@@ -1,0 +1,8 @@
+# two_stage: a fixed pipeline instead of prompt instructions about call order.
+# Stage 1 can only search and read, and must end with a short location report.
+# Stage 2 starts from that report and has the edit tools.
+name: swe_pipeline
+agent_class: SequentialAgent
+sub_agents:
+  - config_path: sub_agents/locator.yaml
+  - config_path: sub_agents/fixer.yaml

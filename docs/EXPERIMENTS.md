@@ -136,6 +136,35 @@ before the other 6 tasks, including the 3 whose failures the v3 rules were writt
   call 10. Prompt instructions about call order are ignored. What did work: without
   `write_file` there were no scratch files; checks ran as inline Python.
 
+2026-11-12, work without GPU:
+
+- **Public trajectory kit** (dmitriigluzdov/gemma-4-serving-and-lora-verification-kit, data
+  CC BY 4.0, utilities Apache-2.0). 103 solved Gemma 31B trajectories on 55 tasks from 52
+  repositories (1,766 steps, median 15 tool calls, Budget-Fit prompt, all nine tools declared),
+  56 failed ones, and 1,567 trajectories converted from Qwen3-Coder-480B (median 34-35
+  actions, about half of their steps above 16k tokens). No repository overlaps the
+  competition's three public ones. Records carry the request (messages, tools) and the token
+  ids as served, the same shape as our own captures.
+- **Prompt renderer verified** (`training/render.py`): reproduces all 1,766 served prompts of
+  the native tier exactly, text and token ids. The server differs from the plain chat template
+  in three small ways (parsed tool-call arguments, a space before the tool declarations, an
+  opened thought channel after a tool response).
+- **The served history is not the generated text.** Past replies are re-rendered (an extra
+  newline before the tool call, arguments in sorted order), so a step's prompt never extends
+  the previous prompt plus reply token for token. Packing a trajectory into one sequence per
+  stretch between compactions therefore supervises the re-rendered form of earlier turns; it
+  cuts the tokens read from 14.9M to 1.9M (8x) at a 16k cap (`training/data.py`).
+- **Training script** (`training/train_lora.py`) runs end to end on CPU with a tiny model.
+- **Sibling lookup, with hindsight** (`scripts/sibling_probe.py`, 30 dev tasks): calling the
+  graph tools on the function the reference patch changes returns code that already contains
+  a name the fix introduces in at most 17 tasks by the automatic count. Read by eye, about
+  5 of those are real (`isclass`, `unwrap`, `lenient_issubclass`, `Text.append_text`,
+  `SupportsRead`); the rest match on ordinary words. `get_code_neighbors` does this slightly
+  more often than `search_similar_code`, and the case that motivated the idea (`rich_3471`)
+  is not found by either.
+- **Official compile check on CPU** (`gda kernel compile`, free): `two_stage` (SequentialAgent
+  with a locator and a fixer), `v3_skill`, `lora_check`, `v4_graph` and Budget-Fit all compile.
+
 ## Decisions
 
 Record what was adopted or dropped, with the paired comparison that justified it.
