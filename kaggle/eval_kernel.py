@@ -611,6 +611,13 @@ def run_agents() -> None:
     server.start()
     startup_seconds = round(time.time() - start, 1)
     log(f"vLLM ready in {startup_seconds}s")
+    try:  # which sampling defaults does the server apply when a request omits them?
+        server_log = Path(server.log_path).read_text(errors="replace")
+        for line in server_log.splitlines():
+            if re.search(r"sampling param|generation.config|default_sampling", line, re.I):
+                log(f"vllm: {line.strip()[:400]}")
+    except Exception as exc:
+        log(f"could not read the vLLM log: {exc}")
     models = server.create_model_registry(aliases=[model_name], model_prefix="openai/", api_key="EMPTY")
 
     install_call_capture()
@@ -746,7 +753,8 @@ def record_llm_call(kwargs, response) -> None:
             "ts": time.time(), "run": list(run) if run else None, "model": kwargs.get("model"),
             "messages": [_plain(m) for m in (kwargs.get("messages") or [])],
             "tools": optional.get("tools") or kwargs.get("tools"),
-            "params": {k: optional.get(k) for k in ("temperature", "top_p", "max_tokens", "max_completion_tokens", "extra_body") if k in optional},
+            # every scalar the client actually sends, so dropped settings (top_k?) are visible
+            "params": {k: v for k, v in optional.items() if k == "extra_body" or isinstance(v, (int, float, str, bool))},
             "response": {
                 "content": message.get("content"), "reasoning_content": message.get("reasoning_content"),
                 "tool_calls": message.get("tool_calls"),

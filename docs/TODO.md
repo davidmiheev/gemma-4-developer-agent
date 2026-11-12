@@ -63,7 +63,19 @@ Order agreed with David on 2026-11-11: graph tools, limits, skill content, recip
 - [ ] Graph tools in an agent: one arm that calls `search_similar_code` on the symbol found by
       grep, to pull in sibling implementations before editing (the `rich_3471` pattern)
 - [ ] Measure run-to-run spread before trusting any difference under 4 tasks in 18
-- [ ] `max_output_tokens` 4096 vs 8192; `thinking_budget` is settled (not binding)
+- [ ] `max_output_tokens` 4096 vs 8192
+- [ ] Thinking experiments (queued 2026-11-12; one kernel, same prompt and tasks, 4 arms).
+      At 4,096 the budget binds in 4 of 1,448 steps, so raising it is expected to change
+      nothing; the informative settings are below it:
+      - `thinking_budget: 0` (thinking off): speed and solve rate without reasoning
+      - `thinking_budget: 1024`: cuts the rare 2-4k token ruminations (p99 is 2,009)
+      - `thinking_budget: 4096` (current) as the control
+      - `thinking_budget: 8192`: confirms that more room is not used
+      Then, on the best budget: `include_thoughts: false`, so thoughts are not kept in the
+      history and compaction comes later. Measure seconds per step, compactions per run,
+      first-edit call, malformed calls, solves
+- [ ] Sampling check in the next GPU run: the kernel now logs which default sampling the
+      server applies and every parameter the client sends (is `top_k` forwarded or dropped?)
 - [ ] Skills on the scorer: one submission that uses a skill script, to confirm it runs there
 - [x] `experiments/two_stage`: locator (cannot edit) then fixer; compiles officially
 - [ ] Run `two_stage` against Budget-Fit and v3 on unseen dev tasks
