@@ -1,5 +1,5 @@
 evaluation:
-  max_time_minutes: 5.5   # backstop; worst case 12.2 h if every task hits it
+  max_time_minutes: 5.3   # backstop; worst case 11.8 h even if every task hits it
   max_tool_calls: 28
   max_turns: 80
   timeout_seconds: 60
