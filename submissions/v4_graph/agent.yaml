@@ -1,0 +1,13 @@
+# v4_graph: edit-first workflow, no write_file (scratch files kept ending up in patches),
+# and one search_similar_code call on the located function to surface sibling code.
+name: swe_agent
+model: gemma-4-31b-it-qat-w4a16-ct
+instruction: !include prompts/system.md
+tools:
+  - run_command
+  - read_file
+  - edit_file
+  - search_similar_code
+  - get_status
+  - submit_patch
+generate_content_config: !include configs/sampling.yaml
