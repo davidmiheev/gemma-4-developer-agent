@@ -573,9 +573,11 @@ def run_agents() -> None:
             workers = max(1, int(CONFIG.get("concurrency", 1)))
             lock = threading.Lock()
 
-            def run_one(index, task_id, name, evaluator, rep=rep, results=results):
+            async def run_job(index, task_id, name, evaluator, rep=rep, results=results):
                 if out_of_time():
                     return
+                # Context variables are per asyncio task and are carried into asyncio.to_thread,
+                # which is how the harness reaches our sandbox setup.
                 CURRENT_TASK.set(task_id)
                 CURRENT_RUN.set((name, rep, task_id))
                 task = TASKS[task_id]
@@ -589,8 +591,7 @@ def run_agents() -> None:
                 begin = time.time()
                 row = {"bundle": name, "rep": rep, "instance_id": task_id, "repo": task.repo}
                 try:
-                    coro = evaluator.evaluate_task(task=task, task_index=index, total_tasks=len(TASK_IDS), context=ctx)
-                    res = asyncio.run(coro)
+                    res = await evaluator.evaluate_task(task=task, task_index=index, total_tasks=len(TASK_IDS), context=ctx)
                     with lock:
                         results[name].append(res)
                         append_task_result(res, config.results_dir, list(results[name]))
@@ -613,10 +614,25 @@ def run_agents() -> None:
 
             jobs = [(index, task_id, name, evaluator) for index, task_id in enumerate(TASK_IDS, 1)
                     for name, evaluator in evaluators.items()]
-            # Each job gets its own thread and event loop, as in controls mode.
-            with ThreadPoolExecutor(max_workers=workers) as pool:
-                for future in [pool.submit(run_one, *job) for job in jobs]:
-                    future.result()
+            if workers == 1:
+                # Scorer-like: one task at a time, a fresh event loop per task (the proven path).
+                for job in jobs:
+                    POOL.submit(lambda j=job: asyncio.run(run_job(*j))).result()
+            else:
+                # Rollout collection: all jobs on one event loop, limited by a semaphore, so
+                # the model client and litellm's logging worker see a single loop.
+                async def run_all(jobs=jobs):
+                    gate = asyncio.Semaphore(workers)
+                    loop = asyncio.get_running_loop()
+                    loop.set_default_executor(ThreadPoolExecutor(max_workers=max(32, workers * 8)))
+
+                    async def gated(job):
+                        async with gate:
+                            await run_job(*job)
+
+                    await asyncio.gather(*(asyncio.create_task(gated(job)) for job in jobs))
+
+                POOL.submit(lambda: asyncio.run(run_all())).result()
             if out_of_time():
                 log("wall limit reached; remaining tasks were skipped")
                 raise WallLimit

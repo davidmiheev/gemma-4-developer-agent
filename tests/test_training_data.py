@@ -1,0 +1,55 @@
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "training"))
+import data
+
+
+def steps_growing():
+    # prompt k+1 = prompt k + reply k + tool output
+    return [
+        {"prompt_token_ids": [1, 2], "completion_token_ids": [10, 11]},
+        {"prompt_token_ids": [1, 2, 10, 11, 3], "completion_token_ids": [12]},
+        {"prompt_token_ids": [1, 2, 10, 11, 3, 12, 4, 5], "completion_token_ids": [13, 14]},
+    ]
+
+
+def test_growing_history_packs_into_one_sequence():
+    (seq,) = data.pack_trajectory(steps_growing())
+    assert seq["input_ids"] == [1, 2, 10, 11, 3, 12, 4, 5, 13, 14]
+    assert seq["labels"] == [-100, -100, 10, 11, -100, 12, -100, -100, 13, 14]
+    assert seq["steps"] == 3
+
+
+def test_compaction_starts_a_new_sequence():
+    steps = [*steps_growing(), {"prompt_token_ids": [1, 9], "completion_token_ids": [15]}]
+    first, second = data.pack_trajectory(steps)
+    assert first["steps"] == 3
+    assert second == {"input_ids": [1, 9, 15], "labels": [-100, -100, 15], "steps": 1}
+
+
+def test_length_cap_splits_and_drops():
+    seqs = data.pack_trajectory(steps_growing(), max_tokens=6)
+    assert [s["steps"] for s in seqs] == [2]  # the third step does not fit even alone
+    assert all(len(s["input_ids"]) <= 6 for s in seqs)
+
+
+def test_stats_reports_the_saving():
+    out = data.stats([{"steps": steps_growing()}])
+    assert out["sequences"] == 1 and out["steps_kept"] == 3
+    assert out["tokens_stepwise"] == 4 + 6 + 10 and out["tokens_packed"] == 10
+    assert out["supervised_tokens"] == 5
+
+
+def test_rendered_history_is_supervised_when_a_stop_token_is_given():
+    stop = 99
+    steps = [
+        {"prompt_token_ids": [1, 2], "completion_token_ids": [10, 99]},
+        # the server re-rendered the reply as 10, 7, 99 (one extra token), then a tool result
+        {"prompt_token_ids": [1, 2, 10, 7, 99, 3], "completion_token_ids": [12, 99]},
+    ]
+    assert len(data.pack_trajectory(steps)) == 2  # not an exact continuation
+    (seq,) = data.pack_trajectory(steps, stop_id=stop)
+    assert seq["input_ids"] == [1, 2, 10, 7, 99, 3, 12, 99]
+    assert seq["labels"] == [-100, -100, 10, 7, 99, -100, 12, 99]
+    assert seq["steps"] == 2
