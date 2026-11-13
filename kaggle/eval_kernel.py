@@ -503,6 +503,21 @@ def write_bundles() -> dict[str, Path]:
                 (folder / rel).write_bytes(base64.b64decode(text["b64"]))
             else:
                 (folder / rel).write_text(text, encoding="utf-8")
+        for adapter, ref in (CONFIG.get("adapter_kernels") or {}).items():
+            target = folder / "adapters" / adapter
+            if not target.is_dir():
+                continue
+            slug, _, run = ref.partition(":")
+            hits = sorted(
+                h for h in glob.glob(f"/kaggle/input/**/{slug}/**/adapter_model.safetensors", recursive=True)
+                if not run or f"/{run}/" in h
+            )
+            if len(hits) != 1:
+                raise SystemExit(f"GDA_FATAL adapter {adapter}: expected one adapter in kernel {ref}, found {hits}")
+            for item in ("adapter_model.safetensors", "adapter_config.json"):
+                shutil.copyfile(Path(hits[0]).parent / item, target / item)
+            log(f"bundle {name}: adapter {adapter} taken from {hits[0]} "
+                f"({(target / 'adapter_model.safetensors').stat().st_size / 2**20:.0f} MiB)")
         validate_directory(folder, limits=LIMITS)
         bundles[name] = folder
         log(f"bundle {name}: official validate_directory OK")

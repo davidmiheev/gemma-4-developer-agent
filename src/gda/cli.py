@@ -114,6 +114,24 @@ def _cmd_kernel(args: argparse.Namespace) -> int:
         print(f"built {out} (mode=compile, accelerator=cpu)")
         print(kernel.push(out) if args.push else f"push with: kaggle kernels push -p {out}")
         return 0
+    if args.kernel_command == "train":
+        runs = None
+        if not args.preflight:
+            common = ["--rank", str(args.rank), "--lr", str(args.lr), "--epochs", str(args.epochs),
+                      "--max-minutes", str(args.max_minutes),
+                      "--bench-lengths", *map(str, args.bench_lengths), "--auto-max-tokens"]  # fmt: skip
+            if args.bench_only:
+                common.append("--bench-only")
+            runs = [
+                {"name": "bf16", "args": common},
+                {"name": "bnb4", "args": [*common, "--load-4bit"], "fallback": True},
+            ]
+        config = kernel.train_config(runs, args.data_files)
+        accelerator = "cpu" if args.preflight else args.accelerator
+        out = kernel.build(args.slug, config, accelerator, owner=args.owner)
+        print(f"built {out} (mode={config['mode']}, accelerator={accelerator})")
+        print(kernel.push(out) if args.push else f"push with: kaggle kernels push -p {out}")
+        return 0
     task_ids = kernel.read_task_ids(args.tasks_file)
     if args.kernel_command == "controls":
         config = kernel.controls_config(task_ids, args.concurrency)
@@ -129,6 +147,7 @@ def _cmd_kernel(args: argparse.Namespace) -> int:
             args.max_wall_minutes,
             concurrency=args.rollout_concurrency,
             eval_overrides=overrides,
+            adapter_kernels=dict(item.split("=", 1) for item in args.adapter_from or []),
         )
     out = kernel.build(args.slug, config, args.accelerator, owner=args.owner)
     n_tasks = len(task_ids) if task_ids else "all"
@@ -231,6 +250,25 @@ def main(argv: list[str] | None = None) -> int:
         metavar="KEY=VALUE",
         help="override an eval_config value for every bundle, e.g. max_time_minutes=30",
     )
+    kp.add_argument(
+        "--adapter-from",
+        action="append",
+        metavar="NAME=KERNEL[:RUN]",
+        help="replace adapters/NAME with the adapter a training kernel produced",
+    )
+    kp = ksub.add_parser("train", help="LoRA training on the full-precision 31B checkpoint")
+    kp.add_argument("--slug", required=True)
+    kp.add_argument("--owner")
+    kp.add_argument("--push", action="store_true")
+    kp.add_argument("--preflight", action="store_true", help="CPU check of inputs, no quota")
+    kp.add_argument("--accelerator", choices=["l4x4", "t4x2"], default="l4x4")
+    kp.add_argument("--data-files", nargs="+", default=["lora_native_resolved.jsonl"])
+    kp.add_argument("--rank", type=int, default=16)
+    kp.add_argument("--lr", type=float, default=1e-4)
+    kp.add_argument("--epochs", type=float, default=2.0)
+    kp.add_argument("--max-minutes", type=float, default=120.0, help="training time limit")
+    kp.add_argument("--bench-lengths", type=int, nargs="+", default=[2048, 4096, 8192, 12288, 16384])
+    kp.add_argument("--bench-only", action="store_true", help="measure fit and speed, no training")
     kp = ksub.add_parser("compile", help="compile bundles with the official compiler (CPU, free)")
     kp.add_argument("submission_dirs", nargs="+")
     kp.add_argument("--slug", required=True)

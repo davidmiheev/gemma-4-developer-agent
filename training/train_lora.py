@@ -81,6 +81,47 @@ def build_sequences(paths: list[str], max_tokens: int, pack: str, stop_id: int |
     return train_seqs, valid_seqs, info
 
 
+def bench(model, sequences: list[dict], lengths: list[int]) -> list[dict]:
+    """Time one forward and backward pass per sequence length; stops at the first that fails.
+
+    Tells how long a training sequence the machine can hold and what a token costs, which
+    decides between packed supervised training and anything heavier.
+    """
+    longest = max(sequences, key=lambda s: len(s["input_ids"]))
+    device = model.get_input_embeddings().weight.device
+    rows = []
+    for length in sorted(lengths):
+        ids = (longest["input_ids"] * (length // len(longest["input_ids"]) + 1))[:length]
+        batch = torch.tensor([ids], device=device)
+        row: dict = {"length": length}
+        try:
+            for i in range(torch.cuda.device_count()):
+                torch.cuda.reset_peak_memory_stats(i)
+            seconds = []
+            for _ in range(2):  # the first pass includes warm-up
+                start = time.time()
+                model(input_ids=batch, labels=batch).loss.backward()
+                model.zero_grad(set_to_none=True)
+                seconds.append(round(time.time() - start, 2))
+            row.update(
+                fits=True, seconds=seconds, tokens_per_second=round(length / seconds[-1]),
+                peak_gib=[round(torch.cuda.max_memory_allocated(i) / 2**30, 1)
+                          for i in range(torch.cuda.device_count())],
+            )  # fmt: skip
+        except RuntimeError as exc:  # torch.OutOfMemoryError is a RuntimeError
+            if "out of memory" not in str(exc).lower():
+                raise
+            model.zero_grad(set_to_none=True)
+            del batch
+            torch.cuda.empty_cache()
+            row.update(fits=False, error=str(exc).splitlines()[0][:200])
+        print(json.dumps({"bench": row}), flush=True)
+        rows.append(row)
+        if not row["fits"]:
+            break
+    return rows
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--model", help="directory or hub id of the trainable (bf16) checkpoint")
@@ -100,12 +141,22 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--load-4bit", action="store_true", help="bitsandbytes 4-bit base (QLoRA)")
     ap.add_argument("--base-model-name", default="google/gemma-4-31b-it-qat-w4a16-ct",
                     help="written into adapter_config.json; must be the served model")  # fmt: skip
+    ap.add_argument("--bench-lengths", type=int, nargs="+",
+                    help="before training, time one step at each of these sequence lengths")  # fmt: skip
+    ap.add_argument("--auto-max-tokens", action="store_true",
+                    help="train at the longest --bench-lengths value that fits in memory")
+    ap.add_argument("--bench-only", action="store_true")
+    ap.add_argument("--max-minutes", type=float, help="stop training after this and save")
     ap.add_argument("--smoke", action="store_true")
     args = ap.parse_args(argv)
 
     from peft import LoraConfig, get_peft_model
-    from transformers import AutoModelForCausalLM, Trainer, TrainingArguments
+    from transformers import AutoModelForCausalLM, Trainer, TrainerCallback, TrainingArguments
 
+    if args.auto_max_tokens and not args.bench_lengths:
+        ap.error("--auto-max-tokens needs --bench-lengths")
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
     train_seqs, valid_seqs, info = build_sequences(
         args.data, args.max_tokens, args.pack, args.stop_id, args.holdout_share
     )
@@ -143,7 +194,31 @@ def main(argv: list[str] | None = None) -> int:
                 trainable_parameters=trainable, pack=args.pack, max_tokens=args.max_tokens)  # fmt: skip
     print(json.dumps(info), flush=True)
 
-    out = Path(args.out)
+    if args.bench_lengths and not args.smoke:
+        rows = bench(model, train_seqs, args.bench_lengths)
+        (out / "bench.json").write_text(json.dumps(rows, indent=2) + "\n")
+        fitting = [r["length"] for r in rows if r["fits"]]
+        if args.bench_only:
+            return 0
+        if args.auto_max_tokens:
+            if not fitting:
+                print(json.dumps({"fatal": "no bench length fits in memory"}), flush=True)
+                return 3
+            args.max_tokens = max(fitting)
+            train_seqs, valid_seqs, repacked = build_sequences(
+                args.data, args.max_tokens, args.pack, args.stop_id, args.holdout_share
+            )
+            info.update(repacked, max_tokens=args.max_tokens)
+            print(json.dumps(info), flush=True)
+
+    class Deadline(TrainerCallback):
+        def __init__(self, minutes: float):
+            self.end = time.time() + minutes * 60
+
+        def on_step_end(self, args_, state, control, **kwargs):
+            if time.time() > self.end:
+                control.should_training_stop = True
+
     trainer = Trainer(
         model=model,
         args=TrainingArguments(
@@ -164,6 +239,7 @@ def main(argv: list[str] | None = None) -> int:
         train_dataset=Sequences(train_seqs, vocab),
         eval_dataset=Sequences(valid_seqs, vocab) if valid_seqs else None,
         data_collator=collate,
+        callbacks=[Deadline(args.max_minutes)] if args.max_minutes else None,
     )
     before = trainer.evaluate()["eval_loss"] if valid_seqs else None
     start = time.time()
@@ -178,8 +254,10 @@ def main(argv: list[str] | None = None) -> int:
     summary = {
         **info, "train_loss": result.training_loss, "eval_loss_before": before,
         "eval_loss_after": after, "train_seconds": round(seconds, 1),
-        "tokens_per_second": round(info["tokens_train"] * args.epochs / max(seconds, 1e-9))
-        if args.max_steps < 0 else None,
+        "tokens_per_second": round(
+            result.global_step * args.grad_accum * info["tokens_train"]
+            / max(info["sequences_train"], 1) / max(seconds, 1e-9)
+        ),
         "optimizer_steps": result.global_step,
     }  # fmt: skip
     (out / "training_summary.json").write_text(json.dumps(summary, indent=2) + "\n")

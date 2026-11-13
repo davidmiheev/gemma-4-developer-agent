@@ -37,6 +37,14 @@ DATASETS = [
 MODEL_SOURCE = "google/gemma-4/Other/{model}/2"
 # name -> (machine_shape, enable_gpu). L4x4 is billed at twice the GPU quota rate.
 ACCELERATORS = {"l4x4": ("NvidiaL4", True), "t4x2": ("NvidiaTeslaT4", True), "cpu": (None, False)}
+TRAIN_TEMPLATE = REPO_ROOT / "kaggle" / "train_kernel.py"
+TRAINING_DIR = REPO_ROOT / "training"
+# Public kit with served Gemma 31B trajectories (data CC BY 4.0); see docs/EXPERIMENTS.md.
+KIT_DATASET = "dmitriigluzdov/gemma-4-serving-and-lora-verification-kit"
+# Full-precision weights of the quantisation-aware-trained 31B model: the checkpoint the
+# served 4-bit model was derived from, so adapters trained on it transfer best.
+TRAIN_MODEL = "gemma-4-31b-it-qat-q4_0-unquantized"
+TRAIN_MODEL_SOURCE = "google/gemma-4/Transformers/{model}/2"
 TEXT_SUFFIXES = {".yaml", ".yml", ".md", ".txt", ".py", ".json"}
 MAX_EMBEDDED_BINARY_BYTES = 4 * 1024 * 1024  # small test adapters only
 
@@ -87,12 +95,18 @@ def agent_config(
     max_wall_minutes: float | None = None,
     concurrency: int = 1,
     eval_overrides: dict[str, float] | None = None,
+    adapter_kernels: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Config for agent mode.
 
     ``concurrency`` above 1 runs several tasks against the model server at once. That is for
     collecting rollouts cheaply; run times then say nothing about the scorer, so pair it with
     ``eval_overrides`` that lift the time cap (``{"max_time_minutes": 30}``).
+
+    ``adapter_kernels`` maps an adapter name to ``"<training kernel slug>"`` or
+    ``"<slug>:<run name>"``. The training kernel's output is attached and its adapter replaces
+    the files under ``adapters/<name>/`` of every bundle that has that folder, so large
+    weights never pass through this repository.
     """
     bundles: dict[str, dict[str, Any]] = {}
     models: set[str] = set()
@@ -113,6 +127,26 @@ def agent_config(
         "max_wall_minutes": max_wall_minutes,
         "concurrency": concurrency,
         "eval_overrides": eval_overrides or {},
+        "adapter_kernels": adapter_kernels or {},
+    }
+
+
+def train_config(
+    runs: list[dict[str, Any]] | None,
+    data_files: list[str],
+    model: str = TRAIN_MODEL,
+) -> dict[str, Any]:
+    """Config for the training kernel. ``runs`` of None gives the free preflight check."""
+    files = {
+        name: (TRAINING_DIR / name).read_text(encoding="utf-8")
+        for name in ("data.py", "train_lora.py")
+    }
+    return {
+        "mode": "train" if runs else "preflight",
+        "model": model,
+        "data_files": data_files,
+        "files": files,
+        "runs": runs or [],
     }
 
 
@@ -131,20 +165,24 @@ def build(
     if config["mode"] == "agent" and accelerator == "cpu":
         raise ValueError("agent mode serves the model and needs a GPU accelerator")
 
-    template = TEMPLATE.read_text(encoding="utf-8")
+    training = config["mode"] in ("train", "preflight")
+    if config["mode"] == "train" and accelerator == "cpu":
+        raise ValueError("train mode needs a GPU accelerator")
+    source = TRAIN_TEMPLATE if training else TEMPLATE
+    template = source.read_text(encoding="utf-8")
     if template.count(PLACEHOLDER) != 1:
-        raise ValueError(f"{TEMPLATE} must contain the config placeholder exactly once")
+        raise ValueError(f"{source} must contain the config placeholder exactly once")
     encoded = base64.b64encode(json.dumps(config).encode()).decode()
     out = Path(out_root) / slug
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
-    (out / "eval_kernel.py").write_text(
+    (out / source.name).write_text(
         template.replace(PLACEHOLDER, f'CONFIG_B64 = "{encoded}"'), encoding="utf-8"
     )
     metadata: dict[str, Any] = {
         "id": f"{owner}/{slug}",
         "title": slug,
-        "code_file": "eval_kernel.py",
+        "code_file": source.name,
         "language": "python",
         "kernel_type": "script",
         "is_private": True,  # competition rule: no code sharing outside the team
@@ -157,9 +195,16 @@ def build(
     }
     if gpu:
         metadata["machine_shape"] = shape
+    if gpu or training:  # the preflight must see the same libraries as the GPU run
         metadata["docker_image"] = DOCKER_IMAGE
     if config["mode"] == "agent":
         metadata["model_sources"] = [MODEL_SOURCE.format(model=config["model"])]
+        metadata["kernel_sources"] = sorted(
+            f"{owner}/{ref.split(':')[0]}" for ref in config.get("adapter_kernels", {}).values()
+        )
+    if training:
+        metadata["dataset_sources"] = [DATASETS[0], KIT_DATASET]
+        metadata["model_sources"] = [TRAIN_MODEL_SOURCE.format(model=config["model"])]
     (out / "kernel-metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
     return out
 
