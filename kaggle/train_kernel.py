@@ -137,7 +137,8 @@ def tiny_model_check(model_dir: Path, targets: list[str]) -> dict:
         if hasattr(text, key):
             setattr(text, key, value)
     model = AutoModelForCausalLM.from_config(cfg)
-    model = get_peft_model(model, LoraConfig(r=4, lora_alpha=4, target_modules=targets, task_type="CAUSAL_LM"))
+    model = get_peft_model(model, LoraConfig(r=4, lora_alpha=4, task_type="CAUSAL_LM",
+                                         target_modules=rf".*language_model\..*\.({'|'.join(targets)})"))
     ids = torch.randint(10, 1000, (1, 32))
     loss = model(input_ids=ids, labels=ids).loss
     loss.backward()

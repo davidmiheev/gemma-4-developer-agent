@@ -184,10 +184,13 @@ def main(argv: list[str] | None = None) -> int:
     model.config.use_cache = False
 
     alpha = args.alpha if args.alpha is not None else args.rank
+    # The vision and audio towers have layers with the same names that LoRA cannot wrap and
+    # that the agent never uses: match the text model only.
+    targets = args.targets if args.smoke else rf".*language_model\..*\.({'|'.join(args.targets)})"
     model = get_peft_model(
         model,
         LoraConfig(r=args.rank, lora_alpha=alpha, lora_dropout=0.0, bias="none",
-                   target_modules=args.targets, task_type="CAUSAL_LM"),
+                   target_modules=targets, task_type="CAUSAL_LM"),
     )  # fmt: skip
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
     info.update(rank=args.rank, alpha=alpha, scale=alpha / args.rank, targets=args.targets,
