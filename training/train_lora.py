@@ -146,6 +146,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--auto-max-tokens", action="store_true",
                     help="train at the longest --bench-lengths value that fits in memory")
     ap.add_argument("--bench-only", action="store_true")
+    ap.add_argument("--rival-bench", help="bench.json of another loading mode; exit with code 4 "
+                    "instead of training if that mode fits longer sequences or is faster")  # fmt: skip
     ap.add_argument("--max-minutes", type=float, help="stop training after this and save")
     ap.add_argument("--smoke", action="store_true")
     args = ap.parse_args(argv)
@@ -207,6 +209,15 @@ def main(argv: list[str] | None = None) -> int:
             if not fitting:
                 print(json.dumps({"fatal": "no bench length fits in memory"}), flush=True)
                 return 3
+            if args.rival_bench and Path(args.rival_bench).is_file():
+                def best(bench_rows):  # longest length that fits, then speed at that length
+                    ok = [r for r in bench_rows if r.get("fits")]
+                    return max(((r["length"], r["tokens_per_second"]) for r in ok), default=(0, 0))
+
+                mine, rival = best(rows), best(json.loads(Path(args.rival_bench).read_text()))
+                print(json.dumps({"bench_best": mine, "rival_best": rival}), flush=True)
+                if rival > mine:
+                    return 4
             args.max_tokens = max(fitting)
             train_seqs, valid_seqs, repacked = build_sequences(
                 args.data, args.max_tokens, args.pack, args.stop_id, args.holdout_share

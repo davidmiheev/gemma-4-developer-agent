@@ -120,12 +120,16 @@ def _cmd_kernel(args: argparse.Namespace) -> int:
             common = ["--rank", str(args.rank), "--lr", str(args.lr), "--epochs", str(args.epochs),
                       "--max-minutes", str(args.max_minutes),
                       "--bench-lengths", *map(str, args.bench_lengths), "--auto-max-tokens"]  # fmt: skip
-            if args.bench_only:
-                common.append("--bench-only")
+            # Measure 4-bit loading first, then full precision. Full precision trains unless
+            # 4-bit fits longer sequences or is faster; then the last run trains in 4-bit.
+            rival = "/kaggle/working/bnb4_bench/bench.json"
             runs = [
-                {"name": "bf16", "args": common},
-                {"name": "bnb4", "args": [*common, "--load-4bit"], "fallback": True},
-            ]
+                {"name": "bnb4_bench", "args": [*common, "--load-4bit", "--bench-only"]},
+                {"name": "bf16", "args": [*common, "--rival-bench", rival]
+                 + (["--bench-only"] if args.bench_only else [])},
+            ]  # fmt: skip
+            if not args.bench_only:
+                runs.append({"name": "bnb4", "args": [*common, "--load-4bit"], "fallback": True})
         config = kernel.train_config(runs, args.data_files)
         accelerator = "cpu" if args.preflight else args.accelerator
         out = kernel.build(args.slug, config, accelerator, owner=args.owner)
