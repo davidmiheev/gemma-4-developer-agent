@@ -76,6 +76,9 @@ def install_missing() -> list[str]:
                 continue
             subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--no-deps", wheels[-1]], check=True)
             installed.append(Path(wheels[-1]).name)
+    # The image's torchao (0.10) is too old for its LoRA library, which then refuses to wrap
+    # any layer. Nothing here needs torchao.
+    subprocess.run([sys.executable, "-m", "pip", "uninstall", "-y", "-q", "torchao"], check=False)
     importlib.invalidate_caches()
     return installed
 
