@@ -12,6 +12,7 @@ GPU quota: 30 h/week, L4x4 billed at 2x, so 15 L4x4-hours per week. Resets Satur
 | 2026-11-10 23:46 | `baseline_31b` | `dc6b101` | `466baebd9f10` | 31B / none | 4.5 / 40 | under 12 (queue + run; exact runtime not exposed) | 0.15 | Kaggle ref 58217293. First submission; ran and scored without a pre-check. About 9 of ~58 public tasks |
 | 2026-11-12 00:19 | `v4_graph` | `d7435f6` | `12b4b2e10229` | 31B / none | 5.3 / 28 | under 12 | 0.10 | Kaggle ref 58254791. About 6 of ~58 public tasks, below the baseline (0.15). Edit-first prompt, no `write_file`, one `search_similar_code` call. Not run locally first (GPU quota spent) |
 | 2026-11-13 00:04 | `budget_fit` (reference, `refs/budget_fit`) | `a91131d` | `b33d7836ecf3` | 31B / none | 8 / 28 | under 12 | 0.17 | Kaggle ref 58288491. Best so far (baseline 0.15, `v4_graph` 0.10). Public Budget-Fit bundle by verracodeguacas, unchanged (9 tools, temp 0.2). Reference point for the kit adapter, which was trained on this prompt |
+| 2026-11-14 19:27 | `experiments/v3` | `396fb8c` | `27f2fd0a572b` | 31B / none | 8 / 28 | pending | pending | Kaggle ref 58353446. Plain prompt with shell recipes and fix-quality rules. Locally 3/7 against Budget-Fit's 2/7; uses all 28 calls, so less time margin than Budget-Fit |
 
 ## Local evaluations
 
@@ -253,3 +254,32 @@ diverges at the first step. DPO needs our own rollouts (several runs per task).
   exploration. Prompts do not extend each other token for token, so steps cannot be packed:
   tier A alone (14 runs) costs 2.4 h for 17k supervised tokens, against 2.7 h for 190k on the
   native tier; tier B would cost about 80 h.
+
+### Evaluation of the first adapter: `gda-lora-eval-1` (2026-11-14)
+
+`experiments/budget_fit_lora` with the adapter of `gda-train-v1`, 18 dev tasks of `gda-dev-c2`.
+
+| Arm | Solved | Mean agent time | Hit the 8 min cap | Patches submitted |
+| --- | --- | --- | --- | --- |
+| Budget-Fit (Nov 11) | 6/18 | 223 s | 0 | 18 |
+| Budget-Fit + adapter | 4/18 | 344 s | 3 | 15 |
+
+Gained `rich_3782`; lost `fastapi_14485`, `requests_7505`, `rich_4077`. Not better, and 54%
+slower per task at the same number of calls: two tasks ran into the time cap. On the
+leaderboard that slowdown would also threaten the 12 h limit. Not submitted. Open: how much of
+the slowdown is the cost of serving any adapter (the identity adapter in `gda-smoke-lora` was
+only timed at four tasks at once) and how much is longer replies.
+
+**Server sampling defaults (settles the top-k question).** The server log says the model's
+`generation_config.json` overrides the defaults: temperature 1.0, top_k 64, top_p 0.95. A request
+that sends no `top_k` therefore gets 64.
+
+### More public data found on Kaggle (2026-11-14)
+
+| Dataset | What | Licence | Use for us |
+| --- | --- | --- | --- |
+| `omallo/gemma4-swe-agent-lora-distillation` | 767 solved Gemma 4 31B runs on 439 tasks from 239 repositories, harness trace format with thoughts, Budget-Fit style prompt, median 14 calls | CC BY 4.0 | Training data, 7 times the kit's native tier. 0 graph-tool calls |
+| `mouadberqia/gemma4-swe-trajectories-patchpairs` | 2,168 graded attempts by 26 agent configurations on 71 competition training tasks, 483 pass/fail patch pairs | CC BY 4.0 | Preference pairs, per-task noise. Must exclude our dev and holdout tasks |
+| `foysalemonshanto/g4-budget-faithful-trajectories` | 794 Qwen teacher runs made inside the competition harness with a 28-call budget and compaction, 317 tasks | Qwen model licence | Teacher data without the conversion problems of the kit's Qwen tiers |
+| `jayp2005/berth-swe-tasks` | 653 verified tasks from 24 libraries in the harness's data layout, with code graphs, offline wheels | Apache-2.0 | Task pool for our own rollouts (the competition gives us 66) |
+| `karthikragulan/walks-on-the-code-graph` | Analysis of agent runs as walks on the code graph, a sibling-lookup skill and its run | other | Evidence and code for graph-tool work |
