@@ -45,3 +45,25 @@ def test_matches_reference_loss_and_gradients():
 
     with torch.no_grad():
         assert torch.allclose(sparse.eval()(input_ids=ids, labels=labels)["loss"], reference, atol=1e-5)
+
+
+def test_sequence_weights_scale_loss_and_gradients():
+    """A weight of -0.5 must give -0.5 times the loss and gradients (policy-gradient use)."""
+    model = tiny_model()
+    ids = torch.randint(0, 97, (2, 30))
+    labels = ids.clone()
+    labels[:, :8] = -100
+    sparse = train_lora.SparseLoss(model, chunk=7).train()
+
+    grads = []
+    for row, weight in ((0, 1.0), (1, 1.0)):
+        model.zero_grad()
+        sparse(input_ids=ids[row : row + 1], labels=labels[row : row + 1])["loss"].backward()
+        grads.append({n: p.grad.clone() for n, p in model.named_parameters() if p.grad is not None})
+    model.zero_grad()
+    weights = torch.tensor([2.0, -0.5])
+    sparse(input_ids=ids, labels=labels, weights=weights)["loss"].backward()
+    for name, param in model.named_parameters():
+        if name in grads[0]:
+            expected = (2.0 * grads[0][name] - 0.5 * grads[1][name]) / 2  # mean over both rows' tokens
+            assert torch.allclose(param.grad, expected, atol=1e-5), name

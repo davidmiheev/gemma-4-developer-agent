@@ -38,7 +38,7 @@ class Sequences(torch.utils.data.Dataset):
         if self.vocab_size:
             ids = [i % self.vocab_size for i in ids]
             labels = [x if x == data_mod.IGNORE else x % self.vocab_size for x in labels]
-        return {"input_ids": ids, "labels": labels}
+        return {"input_ids": ids, "labels": labels, "weight": float(item.get("weight", 1.0))}
 
 
 class SparseLoss(torch.nn.Module):
@@ -49,6 +49,11 @@ class SparseLoss(torch.nn.Module):
     ran the first GPU runs out of memory. Here the output layer is applied to the supervised
     positions a chunk at a time, and each chunk's gradient is collected at the last hidden
     state, so the memory needed no longer grows with the sequence.
+
+    ``weights`` (one number per sequence) scales each sequence's token losses. With a
+    trajectory's advantage as its weight this is the policy-gradient loss: replies from runs
+    that did better than the others on the same task are made more likely, replies from worse
+    runs less likely. The divisor stays the number of supervised tokens.
     """
 
     def __init__(self, peft_model, chunk: int = 256):
@@ -62,7 +67,7 @@ class SparseLoss(torch.nn.Module):
         if getattr(base, "hf_device_map", None) is not None:
             self.hf_device_map = base.hf_device_map  # tells Trainer not to move the model
 
-    def forward(self, input_ids, labels, attention_mask=None):
+    def forward(self, input_ids, labels, attention_mask=None, weights=None):
         hidden = self.body(input_ids=input_ids, attention_mask=attention_mask).last_hidden_state
         labels = labels.to(hidden.device)
         keep = labels[:, 1:] != data_mod.IGNORE  # position t predicts token t + 1
@@ -72,6 +77,10 @@ class SparseLoss(torch.nn.Module):
         train = self.training and torch.is_grad_enabled()
         leaf = states.detach().to(device).requires_grad_(train)
         targets = targets.to(device)
+        scale = None
+        if weights is not None:
+            rows = weights.to(hidden.device, torch.float32)[:, None].expand(keep.shape)
+            scale = rows[keep].to(device)
         total = torch.zeros((), device=device)
         with torch.enable_grad() if train else torch.no_grad():
             for start in range(0, targets.numel(), self.chunk):
@@ -79,8 +88,11 @@ class SparseLoss(torch.nn.Module):
                 if self.cap is not None:
                     logits = torch.tanh(logits / self.cap) * self.cap
                 part = torch.nn.functional.cross_entropy(
-                    logits, targets[start : start + self.chunk], reduction="sum"
+                    logits, targets[start : start + self.chunk], reduction="none"
                 )
+                if scale is not None:
+                    part = part * scale[start : start + self.chunk]
+                part = part.sum()
                 if train:
                     part.backward()
                 total += part.detach()
@@ -105,7 +117,8 @@ def collate(batch: list[dict], pad_id: int = 0) -> dict[str, torch.Tensor]:
         ids[row, :n] = torch.tensor(b["input_ids"])
         labels[row, :n] = torch.tensor(b["labels"])
         mask[row, :n] = 1
-    return {"input_ids": ids, "labels": labels, "attention_mask": mask}
+    weights = torch.tensor([float(b.get("weight", 1.0)) for b in batch])
+    return {"input_ids": ids, "labels": labels, "attention_mask": mask, "weights": weights}
 
 
 def build_sequences(paths: list[str], max_tokens: int, pack: str, stop_id: int | None,
@@ -123,14 +136,15 @@ def build_sequences(paths: list[str], max_tokens: int, pack: str, stop_id: int |
     if pack == "step":  # one sequence per step: exact targets, most compute
 
         def to_seqs(group):
-            return [s for t in group for step in t["steps"]
+            return [{**s, "weight": t.get("weight", 1.0)} for t in group for step in t["steps"]
                     for s in data_mod.pack_trajectory([step], max_tokens)]  # fmt: skip
     else:
 
         def to_seqs(group):
             return [
-                s for t in group for s in data_mod.pack_trajectory(t["steps"], max_tokens, stop)
-            ]
+                {**s, "weight": t.get("weight", 1.0)}
+                for t in group for s in data_mod.pack_trajectory(t["steps"], max_tokens, stop)
+            ]  # fmt: skip
 
     train_seqs, valid_seqs = to_seqs(train), to_seqs(valid)
     info = {

@@ -100,6 +100,9 @@ def kit_trajectories(path: str | Path, encode=None) -> Iterator[dict[str, Any]]:
     them; without it their steps are skipped. Their replies mostly start by closing an empty
     thought channel, because the source runs had no reasoning; that token is marked
     unsupervised so the adapter is not taught to skip thinking.
+
+    A record's optional ``weight`` (default 1) scales its loss; RL data puts the run's
+    advantage there (``gda.rl``).
     """
     with open(path, encoding="utf-8") as handle:
         for line in handle:
@@ -124,7 +127,7 @@ def kit_trajectories(path: str | Path, encode=None) -> Iterator[dict[str, Any]]:
                 steps.append(step)
             yield {"id": rec.get("id"), "task": rec.get("task_id") or rec.get("instance"),
                    "repository": (rec.get("repository") or rec.get("repo") or "").lower(),
-                   "steps": steps}  # fmt: skip
+                   "weight": float(rec.get("weight", 1.0)), "steps": steps}  # fmt: skip
 
 
 def split_by_repository(
