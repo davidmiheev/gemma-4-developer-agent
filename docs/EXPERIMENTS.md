@@ -217,3 +217,39 @@ The loss was already low before training because the data is the same model's ow
 14% drop says the adapter learned something, not that it solves more tasks. Evaluation:
 `gda-lora-eval-1`, `experiments/budget_fit_lora` on the 18 dev tasks of `gda-dev-c2`
 (`splits/c2_tasks.txt`), to compare with Budget-Fit's 6/18 there.
+
+## 2026-11-14: what the public kit can and cannot give (offline, `scripts/kit_probe.py`)
+
+**Graph tools are never used.** 0 graph-tool calls in 103 solved and 56 unsolved native runs
+(1,618 and 1,121 calls) and 0 in 743 converted Qwen runs (25,547 calls), although all three
+tools are declared. Training on this data cannot teach graph-tool use; it reinforces ignoring them.
+
+**An 8,192-token cap drops the part where the fix is written.** Of the native solved steps it
+keeps 56% of exploration steps, 36% of edit steps and 32% of submit steps. The first adapter
+therefore learned mostly exploration.
+
+**Capping every tool output keeps more steps at the same cost** (8,192-token cap, all 103
+solved runs, packed):
+
+| Tool output cap | Steps kept (of 1,766) | Edit steps kept (of 343) | Tokens read |
+| --- | --- | --- | --- |
+| none | 887 | 124 | 1.20M |
+| 4,000 characters | 924 | 132 | 1.21M |
+| 2,000 characters | 1,068 | 171 | 1.22M |
+| 1,000 characters | 1,216 | 210 | 1.22M |
+
+The price is a mismatch: at serving time outputs are not shortened. A 12,288-token cap without
+trimming keeps 85% of steps for 1.65 times the training time and has no mismatch.
+
+**Preference pairs: 4.** Only 4 tasks have both a solved and an unsolved native run; each pair
+diverges at the first step. DPO needs our own rollouts (several runs per task).
+
+**Qwen tiers (`lora_external_*`) are a poor fit.** Loader support exists
+(`data.kit_trajectories(path, encode)`), but:
+- 91 to 97% of steps have no reasoning: the reply closes an empty thought channel and calls a
+  tool (the loader leaves that token unsupervised);
+- different system prompt, 40-call budget, tool outputs reconstructed, not replayed;
+- cost: no tier-B trajectory fits 8,192 tokens; only 6,244 of 25,165 steps do, all early
+  exploration. Prompts do not extend each other token for token, so steps cannot be packed:
+  tier A alone (14 runs) costs 2.4 h for 17k supervised tokens, against 2.7 h for 190k on the
+  native tier; tier B would cost about 80 h.

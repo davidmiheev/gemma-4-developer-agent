@@ -53,3 +53,21 @@ def test_rendered_history_is_supervised_when_a_stop_token_is_given():
     assert seq["input_ids"] == [1, 2, 10, 7, 99, 3, 12, 99]
     assert seq["labels"] == [-100, -100, 10, 7, 99, -100, 12, 99]
     assert seq["steps"] == 2
+
+
+def test_external_steps_stay_separate_and_mask_the_empty_thought(tmp_path):
+    import json
+
+    rec = {"id": "x", "instance": "t", "repo": "Owner/Repo", "sft_examples": [
+        {"prefix": "a b", "completion_token_ids": [data.CHANNEL_CLOSE, 48, 7]},
+        {"prefix": "a b c d", "completion_token_ids": [5, 6]},
+    ]}  # fmt: skip
+    path = tmp_path / "ext.jsonl"
+    path.write_text(json.dumps(rec) + "\n")
+    assert next(iter(data.kit_trajectories(path)))["steps"] == []  # no encoder: skipped
+    (traj,) = data.kit_trajectories(path, encode=lambda text: [len(w) for w in text.split()])
+    assert traj["repository"] == "owner/repo"
+    first, second = data.pack_trajectory(traj["steps"], stop_id=50)
+    assert first["input_ids"] == [1, 1, data.CHANNEL_CLOSE, 48, 7]
+    assert first["labels"] == [-100, -100, -100, 48, 7]
+    assert second["labels"] == [-100, -100, -100, -100, 5, 6]

@@ -109,8 +109,15 @@ def collate(batch: list[dict], pad_id: int = 0) -> dict[str, torch.Tensor]:
 
 
 def build_sequences(paths: list[str], max_tokens: int, pack: str, stop_id: int | None,
-                    holdout_share: float) -> tuple[list[dict], list[dict], dict]:  # fmt: skip
-    trajectories = [t for p in paths for t in data_mod.kit_trajectories(p)]
+                    holdout_share: float, encode=None,
+                    extra_limit: int = 0) -> tuple[list[dict], list[dict], dict]:  # fmt: skip
+    """``paths[0]`` is the main data; trajectories of the other files are capped at
+    ``extra_limit`` each (0 = all), shortest first, to bound the cost of external data."""
+    trajectories = list(data_mod.kit_trajectories(paths[0], encode))
+    for extra in paths[1:]:
+        more = [t for t in data_mod.kit_trajectories(extra, encode) if t["steps"]]
+        more.sort(key=lambda t: max(len(s["prompt_token_ids"]) for s in t["steps"]))
+        trajectories += more[:extra_limit] if extra_limit else more
     train, valid = data_mod.split_by_repository(trajectories, holdout_share)
     stop = stop_id if pack == "rendered" else None
     if pack == "step":  # one sequence per step: exact targets, most compute
@@ -204,6 +211,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--rival-bench", help="bench.json of another loading mode; exit with code 4 "
                     "instead of training if that mode fits longer sequences or is faster")  # fmt: skip
     ap.add_argument("--max-minutes", type=float, help="stop training after this and save")
+    ap.add_argument("--tokenizer", help="tokenizer.json (default: in --model); needed for "
+                    "external kit tiers, whose prompts are stored as text")  # fmt: skip
+    ap.add_argument("--extra-limit", type=int, default=0,
+                    help="trajectories taken from each data file after the first (0 = all)")
     ap.add_argument("--eval-sequences", type=int, default=8,
                     help="held-out sequences scored before and after (each costs a forward pass)")  # fmt: skip
     ap.add_argument("--save-every", type=int, default=0,
@@ -220,8 +231,16 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("--auto-max-tokens needs --bench-lengths")
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
+    encode = None
+    tokenizer_file = Path(args.tokenizer or f"{args.model}/tokenizer.json")
+    if len(args.data) > 1 and tokenizer_file.is_file():
+        from tokenizers import Tokenizer
+
+        _tok = Tokenizer.from_file(str(tokenizer_file))
+        encode = lambda text: _tok.encode(text, add_special_tokens=False).ids
     train_seqs, valid_seqs, info = build_sequences(
-        args.data, args.max_tokens, args.pack, args.stop_id, args.holdout_share
+        args.data, args.max_tokens, args.pack, args.stop_id, args.holdout_share, encode,
+        args.extra_limit,
     )
     vocab = None
     if args.smoke:
@@ -301,7 +320,8 @@ def main(argv: list[str] | None = None) -> int:
                     return 4
             args.max_tokens = max(fitting)
             train_seqs, valid_seqs, repacked = build_sequences(
-                args.data, args.max_tokens, args.pack, args.stop_id, args.holdout_share
+                args.data, args.max_tokens, args.pack, args.stop_id, args.holdout_share,
+                encode, args.extra_limit,
             )
             info.update(repacked, max_tokens=args.max_tokens)
             print(json.dumps(info), flush=True)

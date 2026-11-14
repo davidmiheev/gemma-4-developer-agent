@@ -43,18 +43,19 @@ def pack_trajectory(
     reply_prev: list[int] = []
     labels: list[int] = []  # labels for prompt_prev (the reply is appended at flush)
     count = 0
+    head_prev = 0  # leading reply tokens of the open step that are not supervised
 
     def flush() -> None:
-        nonlocal prompt_prev, reply_prev, labels, count
+        nonlocal prompt_prev, reply_prev, labels, count, head_prev
         if count:
             sequences.append(
                 {
                     "input_ids": prompt_prev + reply_prev,
-                    "labels": labels + list(reply_prev),
+                    "labels": labels + [IGNORE] * head_prev + list(reply_prev[head_prev:]),
                     "steps": count,
                 }
             )
-        prompt_prev, reply_prev, labels, count = [], [], [], 0
+        prompt_prev, reply_prev, labels, count, head_prev = [], [], [], 0, 0
 
     for step in steps:
         prompt, reply = list(step["prompt_token_ids"]), list(step["completion_token_ids"])
@@ -62,7 +63,7 @@ def pack_trajectory(
             flush()
             continue
         merged = False
-        if count:
+        if count and not step.get("separate"):
             exact = prompt_prev + reply_prev
             if _starts_with(prompt, exact):
                 labels = labels + list(reply_prev) + [IGNORE] * (len(prompt) - len(exact))
@@ -80,26 +81,50 @@ def pack_trajectory(
             flush()
             labels = [IGNORE] * len(prompt)
         prompt_prev, reply_prev = prompt, reply
+        head_prev = int(step.get("unsupervised_head", 0))
         count += 1
+        if step.get("separate"):
+            flush()
     flush()
     return sequences
 
 
-def kit_trajectories(path: str | Path) -> Iterator[dict[str, Any]]:
-    """Trajectories from a ``lora_*.jsonl`` file of the public verification kit."""
+CHANNEL_CLOSE = 101  # <channel|>: ends the thought channel
+
+
+def kit_trajectories(path: str | Path, encode=None) -> Iterator[dict[str, Any]]:
+    """Trajectories from a ``lora_*.jsonl`` file of the public verification kit.
+
+    Native records carry the served prompt as token ids. External records (other models' runs,
+    converted) carry it as text: pass ``encode`` (text -> ids, no special tokens added) to use
+    them; without it their steps are skipped. Their replies mostly start by closing an empty
+    thought channel, because the source runs had no reasoning; that token is marked
+    unsupervised so the adapter is not taught to skip thinking.
+    """
     with open(path, encoding="utf-8") as handle:
         for line in handle:
             if not line.strip():
                 continue
             rec = json.loads(line)
-            steps = [
-                {"prompt_token_ids": e["prompt_token_ids"],
-                 "completion_token_ids": e["completion_token_ids"]}
-                for e in rec.get("sft_examples", [])
-                if e.get("prompt_token_ids") and e.get("completion_token_ids")
-            ]  # fmt: skip
-            yield {"id": rec.get("id"), "task": rec.get("task_id"),
-                   "repository": rec.get("repository"), "steps": steps}  # fmt: skip
+            steps = []
+            for e in rec.get("sft_examples", []):
+                reply = e.get("completion_token_ids")
+                prompt = e.get("prompt_token_ids")
+                if not reply:
+                    continue
+                if not prompt and encode is not None and e.get("prefix"):
+                    prompt = encode(e["prefix"])
+                    step = {"prompt_token_ids": prompt, "completion_token_ids": reply,
+                            "separate": True,
+                            "unsupervised_head": int(reply[0] == CHANNEL_CLOSE)}  # fmt: skip
+                elif prompt:
+                    step = {"prompt_token_ids": prompt, "completion_token_ids": reply}
+                else:
+                    continue
+                steps.append(step)
+            yield {"id": rec.get("id"), "task": rec.get("task_id") or rec.get("instance"),
+                   "repository": (rec.get("repository") or rec.get("repo") or "").lower(),
+                   "steps": steps}  # fmt: skip
 
 
 def split_by_repository(
