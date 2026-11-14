@@ -32,6 +32,7 @@ MODE = CONFIG["mode"]
 OUT = Path("/kaggle/working")
 CODE = Path("/tmp/gda_training")
 T0 = time.time()
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 LIBRARIES = ("torch", "transformers", "peft", "accelerate", "bitsandbytes", "safetensors", "tokenizers")
 
 

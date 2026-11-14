@@ -114,7 +114,7 @@ def bench(model, sequences: list[dict], lengths: list[int]) -> list[dict]:
             model.zero_grad(set_to_none=True)
             del batch
             torch.cuda.empty_cache()
-            row.update(fits=False, error=str(exc).splitlines()[0][:200])
+            row.update(fits=False, error=str(exc)[:1500])
         print(json.dumps({"bench": row}), flush=True)
         rows.append(row)
         if not row["fits"]:
@@ -149,6 +149,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--rival-bench", help="bench.json of another loading mode; exit with code 4 "
                     "instead of training if that mode fits longer sequences or is faster")  # fmt: skip
     ap.add_argument("--max-minutes", type=float, help="stop training after this and save")
+    ap.add_argument("--gpu-headroom-gib", type=float, default=5.0,
+                    help="memory per GPU kept free of weights, for activations")  # fmt: skip
     ap.add_argument("--smoke", action="store_true")
     args = ap.parse_args(argv)
 
@@ -173,7 +175,12 @@ def main(argv: list[str] | None = None) -> int:
         valid_seqs = train_seqs[:2]
         args.targets, args.max_steps, args.grad_accum = ["c_attn"], 2, 1
     else:
-        kwargs: dict = {"torch_dtype": torch.bfloat16, "device_map": "auto"}
+        # Without a cap the loader fills the first GPUs with weights to the last byte and
+        # the first training step has nowhere to put its activations.
+        kwargs: dict = {"dtype": torch.bfloat16, "device_map": "auto", "max_memory": {
+            i: f"{int(torch.cuda.get_device_properties(i).total_memory / 2**30 - args.gpu_headroom_gib)}GiB"
+            for i in range(torch.cuda.device_count())
+        }}  # fmt: skip
         if args.load_4bit:
             from transformers import BitsAndBytesConfig
 
@@ -182,6 +189,19 @@ def main(argv: list[str] | None = None) -> int:
                 bnb_4bit_compute_dtype=torch.bfloat16, bnb_4bit_use_double_quant=True,
             )  # fmt: skip
         model = AutoModelForCausalLM.from_pretrained(args.model, **kwargs)
+        import gc
+        from collections import Counter
+
+        gc.collect()
+        torch.cuda.empty_cache()  # 4-bit loading leaves freed full-precision buffers cached
+        print(json.dumps({"after_load": {
+            "max_memory": kwargs["max_memory"],
+            "modules_per_device": dict(Counter(str(d) for d in model.hf_device_map.values())),
+            "allocated_gib": [round(torch.cuda.memory_allocated(i) / 2**30, 1)
+                              for i in range(torch.cuda.device_count())],
+            "reserved_gib": [round(torch.cuda.memory_reserved(i) / 2**30, 1)
+                             for i in range(torch.cuda.device_count())],
+        }}), flush=True)  # fmt: skip
         model.gradient_checkpointing_enable()
     model.config.use_cache = False
 
