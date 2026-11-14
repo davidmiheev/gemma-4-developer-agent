@@ -200,3 +200,20 @@ checkpointing on:
   1,224 steps; 16,384: 6.3 h, 1,438 steps. Quota is charged at twice these hours.
 - At these speeds GRPO on Kaggle is out of reach: one rollout group costs more than a
   supervised pass over many trajectories. Supervised training and DPO remain feasible.
+
+### First adapter: `gda-train-v1` v3 (2026-11-14)
+
+Kit native tier, 89 trajectories, 8,192-token cap (147 sequences, 759 of 1,442 steps),
+4-bit loading, rank 16, scale 1, learning rate 2e-4, one pass = 37 update steps.
+
+| Measure | Value |
+| --- | --- |
+| Held-out loss before / after (8 sequences from 14 unseen-repository trajectories) | 0.196 / 0.168 |
+| Training loss, first to last quarter | 0.164 to 0.140 |
+| Training time | 160 min at 101 tokens/s; whole kernel 175 min (5.8 quota hours) |
+| Adapter | 180 MB, kept in the kernel output, not in this repository |
+
+The loss was already low before training because the data is the same model's own output; a
+14% drop says the adapter learned something, not that it solves more tasks. Evaluation:
+`gda-lora-eval-1`, `experiments/budget_fit_lora` on the 18 dev tasks of `gda-dev-c2`
+(`splits/c2_tasks.txt`), to compare with Budget-Fit's 6/18 there.
