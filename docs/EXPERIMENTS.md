@@ -219,6 +219,15 @@ The loss was already low before training because the data is the same model's ow
 `gda-lora-eval-1`, `experiments/budget_fit_lora` on the 18 dev tasks of `gda-dev-c2`
 (`splits/c2_tasks.txt`), to compare with Budget-Fit's 6/18 there.
 
+### Second adapter: `gda-train-v2` (2026-11-14)
+
+Same data and settings at a 12,288-token cap: 153 sequences, 1.33M tokens, 39 update steps,
+256 min of training at 88 tokens/s, whole kernel 273 min (9.1 quota hours).
+Held-out loss 0.176 to 0.147 (a 17% drop; the held-out sequences are longer than v1's, so the
+absolute values are not comparable with v1's 0.196 to 0.168). Not evaluated on tasks: the
+first adapter scored 4/18 against 6/18 and ran 54% slower, and from 2026-11-14 the remaining
+quota goes to RL on graph-tool use (see Decisions).
+
 ## 2026-11-14: what the public kit can and cannot give (offline, `scripts/kit_probe.py`)
 
 **Graph tools are never used.** 0 graph-tool calls in 103 solved and 56 unsolved native runs
