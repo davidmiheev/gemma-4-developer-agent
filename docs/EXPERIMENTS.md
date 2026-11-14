@@ -292,3 +292,51 @@ that sends no `top_k` therefore gets 64.
 | `foysalemonshanto/g4-budget-faithful-trajectories` | 794 Qwen teacher runs made inside the competition harness with a 28-call budget and compaction, 317 tasks | Qwen model licence | Teacher data without the conversion problems of the kit's Qwen tiers |
 | `jayp2005/berth-swe-tasks` | 653 verified tasks from 24 libraries in the harness's data layout, with code graphs, offline wheels | Apache-2.0 | Task pool for our own rollouts (the competition gives us 66) |
 | `karthikragulan/walks-on-the-code-graph` | Analysis of agent runs as walks on the code graph, a sibling-lookup skill and its run | other | Evidence and code for graph-tool work |
+
+## 2026-11-14: priorities changed to RL and graph tools
+
+Priorities set by David: (1) as much experience with RL training as possible, (2) find out what
+the agent can do with graph tools that are usable, (3) leaderboard score only as a consequence.
+Compute stays on Kaggle.
+
+**Plan.** RL on a locate-only episode: the agent gets the issue and graph tools, makes at most
+8 calls and reports the function to change. The reward needs no test run (does the report name
+a function the reference patch changes; `gda.rl.locate_reward`), so a round is rollouts of
+about a minute each plus a short training run. Full-task RL costs about 24 quota hours a round.
+
+**Built (no quota).**
+
+- `tools/cg.py`, a standard-library code-graph script shipped as a skill: `locate` (free text),
+  `show`, `callers`, `tests`, `siblings`, `outline`, `trace`. It builds its own graph from the
+  sources (calls, uses, inheritance, re-exports, tests) in under 2 s per repository.
+- `experiments/locate_graph` (cg skill, built-in graph tools, `read_file`; no shell) and
+  `experiments/locate_shell` (grep and `read_file`), sampling at temperature 1.0. Both pass the
+  official compile check.
+- Policy-gradient training: a weight per trajectory in the loss, advantages relative to the
+  other runs of the same task (`gda.rl.group_advantages`), and `training/from_calls.py`, which
+  rebuilds replies from captured calls (equal to the served text in 1,726 of 1,766 kit steps).
+
+**Hindsight measurement of `cg`** (`scripts/cg_probe.py`; weights tuned on train, dev untouched):
+
+| Measure | Train (65 tasks) | Dev (30 tasks) |
+| --- | --- | --- |
+| `locate` on the issue text: a changed file ranked first / in top 5 / in top 10 | 31 / 46 / 50 | 13 / 20 / 26 |
+| `locate`: a changed function ranked first / in top 5 / in top 10 | 17 / 25 / 31 of 57 | 8 / 15 / 17 of 30 |
+| The changed function has a resolved caller | 52 of 57 | 24 of 30 |
+| `tests` names a file the hidden test patch touches | 19 of 57 | 9 of 30 |
+| Several functions change: a graph neighbour of one is another | 11 of 20 | 9 of 17 |
+
+Text ranking alone is no better than the earlier BM25 probe (16 of 30 files first on dev) and
+tuning moved it by 3 tasks on train, so it has plateaued: the right function is in the top 10
+for about half the tasks, and picking it out of those is the judgement the RL rounds are meant
+to train. The neighbour row is the case for graph links: in half of the multi-function fixes
+one changed function leads to another in one hop.
+
+**Limits.** Only 57 train tasks have a changed function, from 4 repositories (rich 18 and
+fastapi 17 of the 40 pilot tasks), so a locator trained on them may learn the repositories.
+`jayp2005/berth-swe-tasks` (653 tasks, 24 libraries) is the candidate for widening the pool.
+
+**Running.** `gda-locate-pilot`: 40 train tasks (`splits/locate_pilot.txt`) x 3 runs x both
+bundles, 8 at once. `gda-tpu-probe`: hardware, libraries and JAX Gemma support of a Kaggle TPU
+session (TpuV5E8), on TPU quota.
+
