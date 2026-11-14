@@ -71,3 +71,19 @@ def test_external_steps_stay_separate_and_mask_the_empty_thought(tmp_path):
     assert first["input_ids"] == [1, 1, data.CHANNEL_CLOSE, 48, 7]
     assert first["labels"] == [-100, -100, -100, 48, 7]
     assert second["labels"] == [-100, -100, -100, -100, 5, 6]
+
+
+def test_reply_is_rebuilt_in_model_syntax():
+    import from_calls
+
+    reply = {"reasoning_content": "Look at it.\n", "content": None, "tool_calls": [{"function": {
+        "name": "run_skill_script",
+        "arguments": '{"skill_name": "cg", "args": ["locate", "proxy"], "start_line": 3}'}}]}  # fmt: skip
+    assert from_calls.completion_text(reply, "...<tool_response|><|channel>thought\n") == (
+        'Look at it.\n<channel|><|tool_call>call:run_skill_script{skill_name:<|"|>cg<|"|>,'
+        'args:[<|"|>locate<|"|>,<|"|>proxy<|"|>],start_line:3}<tool_call|><|tool_response>')  # fmt: skip
+    final = from_calls.completion_text({"reasoning_content": "Done.", "content": "FILE: a.py"},
+                                       "<|turn>model\n")  # fmt: skip
+    assert final == "<|channel>thought\nDone.<channel|>FILE: a.py<turn|>"
+    broken = {"tool_calls": [{"function": {"name": "read_file", "arguments": '{"filepath": '}}]}
+    assert from_calls.completion_text(broken, "") is None
