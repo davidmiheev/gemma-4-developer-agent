@@ -57,3 +57,12 @@ def test_final_report_and_tools_from_trace():
         {"source": "agent", "message": "FILE: a.py\\nFUNCTION: f"},
     ]}  # fmt: skip
     assert final_report(trace) == ("FILE: a.py\\nFUNCTION: f", 1, ["run_skill_script"])
+
+
+def test_skill_copy_of_cg_is_current():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    source = (root / "tools" / "cg.py").read_text()
+    for copy in root.glob("experiments/*/skills/cg/scripts/cg.py"):
+        assert copy.read_text() == source, f"{copy} differs from tools/cg.py: copy it again"

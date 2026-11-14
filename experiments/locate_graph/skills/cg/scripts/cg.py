@@ -30,14 +30,12 @@ SKIP_DIRS = {"node_modules", "site-packages", "build", "dist", "venv", "env", "_
              "docs_src", ".git", ".tox", ".venv"}  # fmt: skip
 WORD = re.compile(r"[A-Za-z][a-z0-9]+|[A-Z]+(?![a-z])|[0-9]+")
 IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
-STOP = set("the a an is are was be to of in on for and or not with this that it as at by from if "
-           "when should would could can will does do did has have but so we you they there which "
-           "what how why use using used get set make new also than then into about after before "
-           "self none true false return def class import python error issue bug fix".split())  # fmt: skip
+STOP = set(
+    ["the", "a", "an", "is", "are", "was", "be", "to", "of", "in", "on", "for", "and", "or", "not", "with", "this", "that", "it", "as", "at", "by", "from", "if", "when", "should", "would", "could", "can", "will", "does", "do", "did", "has", "have", "but", "so", "we", "you", "they", "there", "which", "what", "how", "why", "use", "using", "used", "get", "set", "make", "new", "also", "than", "then", "into", "about", "after", "before", "self", "none", "true", "false", "return", "def", "class", "import", "python", "error", "issue", "bug", "fix"])  # fmt: skip
 MAX_FILE_BYTES = 600_000
 AMBIGUOUS = 3  # a bare method name links to at most this many candidates
 # Ranking weights for `locate`, tuned on the train split with scripts/cg_probe.py.
-RANK = {"name": 3, "path": 1, "query_cap": 3, "named_mul": 1.5, "named_add": 4.0, "smooth": 0.25,
+RANK = {"name": 5, "path": 4, "query_cap": 3, "named_mul": 1.5, "named_add": 0.0, "smooth": 0.25,
         "b": 0.75, "module": 1.0}  # fmt: skip
 
 
@@ -151,7 +149,7 @@ class Index:
                     for base in child.bases:
                         try:
                             bases.append(ast.unparse(base))
-                        except Exception:  # noqa: BLE001
+                        except Exception:  # noqa: BLE001, S110
                             pass
                 self.symbols[sid] = {"file": rel, "line": child.lineno, "start": start, "end": end,
                                      "kind": "class" if is_class else "function", "qual": qual,

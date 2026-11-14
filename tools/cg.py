@@ -35,7 +35,7 @@ STOP = set(
 MAX_FILE_BYTES = 600_000
 AMBIGUOUS = 3  # a bare method name links to at most this many candidates
 # Ranking weights for `locate`, tuned on the train split with scripts/cg_probe.py.
-RANK = {"name": 3, "path": 1, "query_cap": 3, "named_mul": 1.5, "named_add": 4.0, "smooth": 0.25,
+RANK = {"name": 5, "path": 4, "query_cap": 3, "named_mul": 1.5, "named_add": 0.0, "smooth": 0.25,
         "b": 0.75, "module": 1.0}  # fmt: skip
 
 
