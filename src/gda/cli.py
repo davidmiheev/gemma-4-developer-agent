@@ -116,7 +116,14 @@ def _cmd_kernel(args: argparse.Namespace) -> int:
         return 0
     if args.kernel_command == "train":
         runs = None
-        if not args.preflight:
+        if not args.preflight and args.max_tokens:
+            # Lengths and speeds are known from an earlier run: train directly, no measuring.
+            direct = ["--rank", str(args.rank), "--lr", str(args.lr), "--epochs", str(args.epochs),
+                      "--max-minutes", str(args.max_minutes), "--max-tokens", str(args.max_tokens),
+                      "--grad-accum", str(args.grad_accum), "--save-every", "5"]  # fmt: skip
+            mode = [] if args.full_precision else ["--load-4bit"]
+            runs = [{"name": "bf16" if args.full_precision else "bnb4", "args": direct + mode}]
+        elif not args.preflight:
             common = ["--rank", str(args.rank), "--lr", str(args.lr), "--epochs", str(args.epochs),
                       "--max-minutes", str(args.max_minutes),
                       "--bench-lengths", *map(str, args.bench_lengths), "--auto-max-tokens"]  # fmt: skip
@@ -273,6 +280,9 @@ def main(argv: list[str] | None = None) -> int:
     kp.add_argument("--max-minutes", type=float, default=120.0, help="training time limit")
     kp.add_argument("--bench-lengths", type=int, nargs="+", default=[2048, 4096, 8192, 12288, 16384])
     kp.add_argument("--bench-only", action="store_true", help="measure fit and speed, no training")
+    kp.add_argument("--max-tokens", type=int, help="train at this length without measuring first")
+    kp.add_argument("--full-precision", action="store_true", help="with --max-tokens: not 4-bit")
+    kp.add_argument("--grad-accum", type=int, default=4)
     kp = ksub.add_parser("compile", help="compile bundles with the official compiler (CPU, free)")
     kp.add_argument("submission_dirs", nargs="+")
     kp.add_argument("--slug", required=True)

@@ -84,13 +84,14 @@ class SparseLoss(torch.nn.Module):
                 if train:
                     part.backward()
                 total += part.detach()
-        value = (total / count).to(hidden.device)
+        home = input_ids.device  # Trainer insists the loss sits where the inputs were put
+        value = (total / count).to(home)
         if not train:
             return {"loss": value}
         if leaf.grad is None:
             return {"loss": states.sum() * 0.0}
         grad = (leaf.grad / count).to(states.device, states.dtype)
-        surrogate = (states * grad).sum()  # same gradient as the true loss
+        surrogate = (states * grad).sum().to(home)  # same gradient as the true loss
         return {"loss": surrogate + (value - surrogate.detach())}
 
 
@@ -203,6 +204,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--rival-bench", help="bench.json of another loading mode; exit with code 4 "
                     "instead of training if that mode fits longer sequences or is faster")  # fmt: skip
     ap.add_argument("--max-minutes", type=float, help="stop training after this and save")
+    ap.add_argument("--eval-sequences", type=int, default=8,
+                    help="held-out sequences scored before and after (each costs a forward pass)")  # fmt: skip
+    ap.add_argument("--save-every", type=int, default=0,
+                    help="also save the adapter every N optimizer steps, so a crash loses little")
     ap.add_argument("--gpu-headroom-gib", type=float, default=5.0,
                     help="memory per GPU kept free of weights, for activations")  # fmt: skip
     ap.add_argument("--smoke", action="store_true")
@@ -301,6 +306,8 @@ def main(argv: list[str] | None = None) -> int:
             info.update(repacked, max_tokens=args.max_tokens)
             print(json.dumps(info), flush=True)
 
+    valid_seqs = valid_seqs[:: max(1, len(valid_seqs) // max(args.eval_sequences, 1))][: args.eval_sequences]
+
     class Deadline(TrainerCallback):
         def __init__(self, minutes: float):
             self.end = time.time() + minutes * 60
@@ -308,6 +315,16 @@ def main(argv: list[str] | None = None) -> int:
         def on_step_end(self, args_, state, control, **kwargs):
             if time.time() > self.end:
                 control.should_training_stop = True
+            if args.save_every and state.global_step % args.save_every == 0:
+                save_adapter()
+                print(json.dumps({"saved_at_step": state.global_step}), flush=True)
+
+    def save_adapter() -> None:
+        peft_model.save_pretrained(str(out / "adapter"), safe_serialization=True)
+        config_path = out / "adapter" / "adapter_config.json"
+        config = json.loads(config_path.read_text())
+        config["base_model_name_or_path"] = args.base_model_name
+        config_path.write_text(json.dumps(config, indent=2) + "\n")
 
     trainer = Trainer(
         model=model,
@@ -330,18 +347,14 @@ def main(argv: list[str] | None = None) -> int:
         train_dataset=Sequences(train_seqs, vocab),
         eval_dataset=Sequences(valid_seqs, vocab) if valid_seqs else None,
         data_collator=collate,
-        callbacks=[Deadline(args.max_minutes)] if args.max_minutes else None,
+        callbacks=[Deadline(args.max_minutes or 1e9)],
     )
     before = trainer.evaluate()["eval_loss"] if valid_seqs else None
     start = time.time()
     result = trainer.train()
     seconds = time.time() - start
     after = trainer.evaluate()["eval_loss"] if valid_seqs else None
-    peft_model.save_pretrained(str(out / "adapter"), safe_serialization=True)
-    config_path = out / "adapter" / "adapter_config.json"
-    config = json.loads(config_path.read_text())
-    config["base_model_name_or_path"] = args.base_model_name
-    config_path.write_text(json.dumps(config, indent=2) + "\n")
+    save_adapter()
     summary = {
         **info, "train_loss": result.training_loss, "eval_loss_before": before,
         "eval_loss_after": after, "train_seconds": round(seconds, 1),

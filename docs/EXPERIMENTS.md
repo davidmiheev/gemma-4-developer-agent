@@ -169,3 +169,34 @@ before the other 6 tasks, including the 3 whose failures the v3 rules were writt
 ## Decisions
 
 Record what was adopted or dropped, with the paired comparison that justified it.
+
+## 2026-11-14: first GPU training runs (31B LoRA on Kaggle L4x4)
+
+Three kernels, about 100 minutes of machine time (3.3 h of quota). No adapter yet.
+
+- `gda-train-v1` v1 and `gda-train-bench`: out of memory at 2,048 tokens in both loading modes.
+  Cause: the model's own loss scores every position over the 262k vocabulary and keeps several
+  copies, about 15 GiB at 2,048 tokens, on one GPU. Fixed with a chunked loss on supervised
+  positions only (`SparseLoss`, checked against the reference in `tests/test_sparse_loss.py`).
+- `gda-train-v1` v2: measurements worked, training crashed on its first step (Trainer requires
+  the loss on the input device; fixed). The 40-sequence validation pass before training took
+  22 minutes; it is now 8 sequences.
+
+Fit and speed, one sequence per step, rank 16 on the attention projections, gradient
+checkpointing on:
+
+| Tokens | 4-bit: tokens/s | 4-bit: peak GiB per GPU | Full precision: tokens/s | Full precision: peak GiB per GPU |
+| --- | --- | --- | --- | --- |
+| 2,048 | 142 | 4.9 to 7.5 | 154 | 14.6 to 17.0 |
+| 4,096 | 122 | 6.0 to 9.4 | 127 | 16.4 to 18.5 |
+| 8,192 | 92 | 8.4 to 13.2 | 94 | 19.9 to 21.5 |
+| 12,288 | 77 | 10.9 to 17.1 | does not fit | |
+| 16,384 | 65 | 13.5 to 20.9 | does not fit | |
+
+- 4-bit loading costs almost no speed and is the only mode that fits long sequences.
+- First 4-bit load takes about 10 minutes (quantising), later loads in the same session 30 s.
+- Cost of one pass over the kit's native tier (89 training trajectories) by length cap:
+  4,096: 0.7 h but keeps 137 of 1,442 steps; 8,192: 2.9 h, 759 steps; 12,288: 4.8 h,
+  1,224 steps; 16,384: 6.3 h, 1,438 steps. Quota is charged at twice these hours.
+- At these speeds GRPO on Kaggle is out of reach: one rollout group costs more than a
+  supervised pass over many trajectories. Supervised training and DPO remain feasible.
