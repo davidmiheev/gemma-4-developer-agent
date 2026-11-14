@@ -1,0 +1,7 @@
+# Rollouts for RL sample at the server's default temperature so that runs on one task differ.
+temperature: 1.0
+top_p: 0.95
+max_output_tokens: 4096
+thinking_config:
+  thinking_budget: 2048
+  include_thoughts: true

@@ -101,6 +101,21 @@ def _cmd_reward(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_locate_score(args: argparse.Namespace) -> int:
+    from . import rl
+
+    records = rl.score_locate_runs(args.result_dirs, args.gold)
+    print(json.dumps(rl.summarise_locate(records), indent=2))
+    if args.per_run:
+        for r in sorted(records, key=lambda r: (r["bundle"], r["task"], r["rep"])):
+            print(f"{r['bundle']:16s} {r['task']:18s} r{r['rep']} {r['reward']:5.2f} "
+                  f"{r['level']:26s} {r['calls']} calls")  # fmt: skip
+    if args.out:
+        with open(args.out, "w", encoding="utf-8") as handle:
+            handle.writelines(json.dumps(r) + "\n" for r in rl.group_advantages(records))
+    return 0
+
+
 def _cmd_kernel(args: argparse.Namespace) -> int:
     if args.kernel_command == "status":
         print(kernel.status(args.slug, owner=args.owner))
@@ -230,6 +245,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--controls", required=True, help="controls.jsonl of a controls run")
     p.add_argument("--per-run", action="store_true")
     p.set_defaults(func=_cmd_reward)
+
+    p = sub.add_parser("locate-score", help="reward of locate-only episodes (RL on graph tools)")
+    p.add_argument("result_dirs", nargs="+")
+    p.add_argument("--gold", default="data/gold_locations.json")
+    p.add_argument("--per-run", action="store_true")
+    p.add_argument("--out", help="write runs with a non-zero advantage as JSON lines")
+    p.set_defaults(func=_cmd_locate_score)
 
     p = sub.add_parser("kernel", help="build, push and fetch Kaggle evaluation kernels")
     ksub = p.add_subparsers(dest="kernel_command", required=True)

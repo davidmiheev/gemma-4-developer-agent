@@ -1,0 +1,8 @@
+# Comparison arm for locate_graph: the same episode with grep and read_file, no graph tools.
+name: locator
+model: gemma-4-31b-it-qat-w4a16-ct
+instruction: !include prompts/system.md
+tools:
+  - run_command
+  - read_file
+generate_content_config: !include configs/sampling.yaml

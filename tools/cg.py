@@ -1,0 +1,642 @@
+#!/usr/bin/env python3
+"""cg: code-graph questions about the Python repository in the current directory.
+
+    cg.py locate WORDS...      rank functions and classes for free text (issue words, names)
+    cg.py show SYMBOL          source of a symbol with its callers, callees and tests
+    cg.py callers SYMBOL       who uses it, two levels up (what a change can break)
+    cg.py tests SYMBOL         tests that reach it, as pytest commands
+    cg.py siblings SYMBOL      same-named methods in related classes, look-alike functions
+    cg.py outline FILE         a file as signatures only
+    cg.py trace TEXT           functions named in a pasted traceback, in call order
+
+SYMBOL is a name, Class.method, or path.py:LINE. Standard library only. The index is built
+from the sources with ``ast`` (calls, uses, inheritance, tests) and cached in the temp
+directory; files changed since are re-read.
+"""
+
+from __future__ import annotations
+
+import ast
+import hashlib
+import json
+import math
+import os
+import re
+import sys
+import tempfile
+from collections import Counter, defaultdict
+
+SKIP_DIRS = {"node_modules", "site-packages", "build", "dist", "venv", "env", "__pycache__",
+             "docs_src", ".git", ".tox", ".venv"}  # fmt: skip
+WORD = re.compile(r"[A-Za-z][a-z0-9]+|[A-Z]+(?![a-z])|[0-9]+")
+IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
+STOP = set(
+    ["the", "a", "an", "is", "are", "was", "be", "to", "of", "in", "on", "for", "and", "or", "not", "with", "this", "that", "it", "as", "at", "by", "from", "if", "when", "should", "would", "could", "can", "will", "does", "do", "did", "has", "have", "but", "so", "we", "you", "they", "there", "which", "what", "how", "why", "use", "using", "used", "get", "set", "make", "new", "also", "than", "then", "into", "about", "after", "before", "self", "none", "true", "false", "return", "def", "class", "import", "python", "error", "issue", "bug", "fix"])  # fmt: skip
+MAX_FILE_BYTES = 600_000
+AMBIGUOUS = 3  # a bare method name links to at most this many candidates
+# Ranking weights for `locate`, tuned on the train split with scripts/cg_probe.py.
+RANK = {"name": 3, "path": 1, "query_cap": 3, "named_mul": 1.5, "named_add": 4.0, "smooth": 0.25,
+        "b": 0.75, "module": 1.0}  # fmt: skip
+
+
+def is_test_path(rel: str) -> bool:
+    name = os.path.basename(rel)
+    parts = rel.replace("\\", "/").split("/")
+    return name.startswith("test_") or name.endswith("_test.py") or name == "conftest.py" or (
+        "tests" in parts or "test" in parts)  # fmt: skip
+
+
+def words(text: str) -> list[str]:
+    out = []
+    for ident in IDENT.findall(text):
+        low = ident.lower()
+        parts = [w.lower() for w in WORD.findall(ident)]
+        if len(parts) > 1 and low not in STOP:
+            out.append(low)  # the whole identifier is the strongest clue
+        out.extend(p for p in parts if len(p) > 1 and p not in STOP)
+    return out
+
+
+def module_name(rel: str) -> str:
+    parts = rel[:-3].replace("\\", "/").split("/")
+    if parts[0] in ("src", "lib"):
+        parts = parts[1:]
+    if parts and parts[-1] == "__init__":
+        parts = parts[:-1]
+    return ".".join(parts)
+
+
+class Index:
+    """symbols: id -> dict(file, line, end, kind, qual, module, sig, doc, test, bases).
+    out/inc: id -> {id: kind} with kind in calls, uses, maybe (unresolved receiver), inherits.
+    """
+
+    def __init__(self) -> None:
+        self.symbols: dict[str, dict] = {}
+        self.out: dict[str, dict[str, str]] = defaultdict(dict)
+        self.inc: dict[str, dict[str, str]] = defaultdict(dict)
+        self.text: dict[str, str] = {}
+
+    # ---- building -------------------------------------------------------------------
+    def build(self, root: str) -> Index:
+        pending = []
+        for folder, dirs, files in os.walk(root):
+            dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
+            for name in sorted(files):
+                path = os.path.join(folder, name)
+                if not name.endswith(".py") or os.path.getsize(path) > MAX_FILE_BYTES:
+                    continue
+                rel = os.path.relpath(path, root).replace("\\", "/")
+                try:
+                    with open(path, encoding="utf-8", errors="replace") as handle:
+                        source = handle.read()
+                    tree = ast.parse(source)
+                except (OSError, SyntaxError, ValueError, RecursionError):
+                    continue
+                pending.append((rel, tree, self._collect(rel, source, tree)))
+        self.by_name: dict[str, list[str]] = defaultdict(list)
+        self.by_module: dict[str, dict[str, str]] = defaultdict(dict)
+        for sid, sym in self.symbols.items():
+            self.by_name[sym["qual"].split(".")[-1]].append(sid)
+            self.by_module[sym["module"]][sym["qual"]] = sid
+        self.exports = {module_name(rel): self._imports(rel, tree) for rel, tree, _ in pending}
+        for rel, tree, owners in pending:
+            self._link(rel, tree, owners)
+        return self
+
+    def _collect(self, rel: str, source: str, tree: ast.Module) -> dict[int, str]:
+        """Register the symbols of one file; returns id(ast node) -> symbol id."""
+        lines = source.splitlines()
+        module = module_name(rel)
+        test = is_test_path(rel)
+        owners: dict[int, str] = {}
+        mod_id = f"{rel}::(module)"
+        loose = [n for n in tree.body
+                 if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]  # fmt: skip
+        self.symbols[mod_id] = {"file": rel, "line": 1, "end": len(lines), "kind": "module",
+                                "qual": "(module)", "module": module, "sig": "", "doc": "",
+                                "test": test, "bases": []}  # fmt: skip
+        self.text[mod_id] = "\n".join(ast.get_source_segment(source, n) or "" for n in loose)[:4000]
+        owners[id(tree)] = mod_id
+
+        def visit(node: ast.AST, prefix: str) -> None:
+            for child in ast.iter_child_nodes(node):
+                if not isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    continue
+                qual = prefix + child.name
+                sid = f"{rel}::{qual}"
+                start = min([child.lineno] + [d.lineno for d in child.decorator_list])
+                end = child.end_lineno or child.lineno
+                is_class = isinstance(child, ast.ClassDef)
+                body_end = end
+                if is_class:
+                    inner = [c.lineno - len(getattr(c, "decorator_list", [])) for c in child.body
+                             if isinstance(c, (ast.FunctionDef, ast.AsyncFunctionDef))]  # fmt: skip
+                    body_end = max(min(inner) - 1, child.lineno) if inner else end
+                if is_class:
+                    header = lines[child.lineno - 1].strip() if child.lineno <= len(lines) else qual
+                else:
+                    try:
+                        params = ast.unparse(child.args)
+                    except Exception:  # noqa: BLE001
+                        params = "..."
+                    if len(params) > 110:
+                        params = params[:107] + "..."
+                    header = f"def {child.name}({params})"
+                doc = (ast.get_docstring(child) or "").strip().split("\n")[0][:120]
+                bases = []
+                if is_class:
+                    for base in child.bases:
+                        try:
+                            bases.append(ast.unparse(base))
+                        except Exception:  # noqa: BLE001, S110
+                            pass
+                self.symbols[sid] = {"file": rel, "line": child.lineno, "start": start, "end": end,
+                                     "kind": "class" if is_class else "function", "qual": qual,
+                                     "module": module, "sig": header.rstrip(":"), "doc": doc,
+                                     "test": test, "bases": bases}  # fmt: skip
+                self.text[sid] = "\n".join(lines[start - 1 : body_end])
+                owners[id(child)] = sid
+                if is_class:
+                    visit(child, qual + ".")
+
+        visit(tree, "")
+        return owners
+
+    def _imports(self, rel: str, tree: ast.Module) -> dict[str, str]:
+        module = module_name(rel)
+        package = module if rel.endswith("__init__.py") else module.rpartition(".")[0]
+        names: dict[str, str] = {}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    names[alias.asname or alias.name.split(".")[0]] = (
+                        alias.name if alias.asname else alias.name.split(".")[0])  # fmt: skip
+            elif isinstance(node, ast.ImportFrom):
+                base = node.module or ""
+                if node.level:
+                    up = package.split(".") if package else []
+                    up = up[: len(up) - (node.level - 1)] if node.level > 1 else up
+                    base = ".".join([*up, base] if base else up)
+                for alias in node.names:
+                    names[alias.asname or alias.name] = f"{base}.{alias.name}" if base else alias.name
+        return names
+
+    def _dotted(self, dotted: str, hops: int = 0) -> str | None:
+        """Symbol id for ``package.module.Name`` or ``package.module.Class.method``.
+
+        Follows re-exports (``from .api import get`` in a package's ``__init__``)."""
+        parts = dotted.split(".")
+        for cut in range(len(parts) - 1, 0, -1):
+            module, rest = ".".join(parts[:cut]), parts[cut:]
+            members = self.by_module.get(module)
+            if members:
+                sid = members.get(".".join(rest))
+                if sid:
+                    return sid
+            moved = self.exports.get(module, {}).get(rest[0])
+            if moved and hops < 4 and moved != dotted:
+                found = self._dotted(".".join([moved, *rest[1:]]), hops + 1)
+                if found:
+                    return found
+        return None
+
+    def _method(self, class_id: str, name: str, depth: int = 0) -> str | None:
+        sym = self.symbols[class_id]
+        sid = self.by_module[sym["module"]].get(f"{sym['qual']}.{name}")
+        if sid or depth > 6:
+            return sid
+        for base in sym.get("base_ids", []):
+            found = self._method(base, name, depth + 1)
+            if found:
+                return found
+        return None
+
+    def _link(self, rel: str, tree: ast.Module, owners: dict[int, str]) -> None:
+        imports = self._imports(rel, tree)
+        local = self.by_module[module_name(rel)]
+
+        def resolve_name(name: str) -> str | None:
+            if name in local:
+                return local[name]
+            if name in imports:
+                return self._dotted(imports[name])
+            return None
+
+        for sid in owners.values():  # inheritance first: method lookup needs it
+            sym = self.symbols[sid]
+            if sym["kind"] != "class":
+                continue
+            sym["base_ids"] = []
+            for base in sym["bases"]:
+                head = base.split("[")[0]
+                target = resolve_name(head) or self._dotted(
+                    imports.get(head.split(".")[0], head.split(".")[0]) + head[len(head.split(".")[0]):])  # fmt: skip
+                if target and target != sid:
+                    sym["base_ids"].append(target)
+                    self._edge(sid, target, "inherits")
+
+        def walk(node: ast.AST, owner: str, klass: str | None) -> None:
+            for child in ast.iter_child_nodes(node):
+                child_owner, child_class = owner, klass
+                if id(child) in owners:
+                    child_owner = owners[id(child)]
+                    child_class = child_owner if isinstance(child, ast.ClassDef) else klass
+                    if isinstance(child, ast.ClassDef):
+                        child_owner = owner  # class-body statements belong to the enclosing scope
+                        child_owner = owners[id(child)]
+                elif isinstance(child, ast.Call):
+                    self._call(child.func, owner, klass, resolve_name, imports)
+                elif isinstance(child, ast.Name) and isinstance(child.ctx, ast.Load):
+                    target = resolve_name(child.id)
+                    if target and target != owner:
+                        self.out[owner].setdefault(target, "uses")
+                        self.inc[target].setdefault(owner, "uses")
+                walk(child, child_owner, child_class)
+
+        walk(tree, owners[id(tree)], None)
+
+    def _edge(self, source: str, target: str, kind: str) -> None:
+        if source == target:
+            return
+        if kind == "calls" or target not in self.out[source]:
+            self.out[source][target] = kind
+            self.inc[target][source] = kind
+
+    def _call(self, func: ast.AST, owner: str, klass: str | None, resolve_name, imports) -> None:
+        if isinstance(func, ast.Name):
+            target = resolve_name(func.id)
+            if target:
+                self._edge(owner, target, "calls")
+            return
+        if not isinstance(func, ast.Attribute):
+            return
+        attr, value = func.attr, func.value
+        if isinstance(value, ast.Name):
+            if value.id in ("self", "cls") and klass:
+                target = self._method(klass, attr)
+                if target:
+                    self._edge(owner, target, "calls")
+                    return
+            elif value.id in imports or resolve_name(value.id):
+                head = resolve_name(value.id)
+                if head and self.symbols[head]["kind"] == "class":
+                    target = self._method(head, attr)
+                else:
+                    target = self._dotted(f"{imports.get(value.id, value.id)}.{attr}")
+                if target:
+                    self._edge(owner, target, "calls")
+                return
+        elif isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id == "super":
+            if klass:
+                for base in self.symbols[klass].get("base_ids", []):
+                    target = self._method(base, attr)
+                    if target:
+                        self._edge(owner, target, "calls")
+                        return
+            return
+        candidates = [s for s in self.by_name.get(attr, []) if "." in self.symbols[s]["qual"]
+                      and not self.symbols[s]["test"]]  # fmt: skip
+        if 0 < len(candidates) <= AMBIGUOUS:
+            for target in candidates:
+                self._edge(owner, target, "maybe")
+
+    # ---- lookups --------------------------------------------------------------------
+    def find(self, query: str) -> list[str]:
+        """Symbol ids for a name, a dotted name, ``Class.method`` or ``path.py:LINE``."""
+        query = query.strip().strip("`'\"()")
+        match = re.match(r"(.+\.py):(\d+)$", query)
+        if match:
+            rel, line = match.group(1).lstrip("./"), int(match.group(2))
+            inside = [s for s, m in self.symbols.items() if m["file"].endswith(rel)
+                      and m.get("start", m["line"]) <= line <= m["end"] and m["kind"] != "module"]  # fmt: skip
+            return sorted(inside, key=lambda s: self.symbols[s]["end"] - self.symbols[s]["line"])[:1]
+        query = query.replace("::", ".")
+        tail = query.split(".")
+        exact, loose = [], []
+        for sid, sym in self.symbols.items():
+            if sym["kind"] == "module":
+                continue
+            full = f"{sym['module']}.{sym['qual']}".split(".")
+            if full[-len(tail):] == tail:
+                exact.append(sid)
+            elif full[-1].lower() == tail[-1].lower():
+                loose.append(sid)
+        found = exact or loose
+        return sorted(found, key=lambda s: (self.symbols[s]["test"], len(s)))
+
+    def label(self, sid: str) -> str:
+        sym = self.symbols[sid]
+        return f"{sym['file']}:{sym['line']}  {sym['qual']}"
+
+    def tests_for(self, sid: str, depth: int = 3) -> list[tuple[int, str]]:
+        """Test functions that reach ``sid`` through at most ``depth`` links, nearest first."""
+        seen, frontier, found = {sid}, [sid], []
+        for level in range(1, depth + 1):
+            nxt = []
+            for node in frontier:
+                for source, kind in self.inc[node].items():
+                    if source in seen or (kind == "maybe" and level > 1):
+                        continue
+                    seen.add(source)
+                    sym = self.symbols[source]
+                    if sym["test"]:
+                        if sym["kind"] == "function" and sym["qual"].split(".")[-1].startswith("test"):
+                            found.append((level, source))
+                    else:
+                        nxt.append(source)
+            frontier = nxt
+        if not found:  # nothing through calls: tests whose text names it (objects, fixtures)
+            name = self.symbols[sid]["qual"].split(".")[-1]
+            if len(name) > 4 and not name.startswith("__"):
+                word = re.compile(rf"\b{re.escape(name)}\b")
+                for other, sym in self.symbols.items():
+                    if (sym["test"] and sym["kind"] == "function"
+                            and sym["qual"].split(".")[-1].startswith("test")
+                            and word.search(self.text.get(other, ""))):  # fmt: skip
+                        found.append((9, other))
+        return sorted(found)
+
+    def rank(self, text: str, limit: int = 10, include_tests: bool = False) -> list[tuple[float, str]]:
+        query = Counter(words(text))
+        idents = {i.lower() for i in IDENT.findall(text)}
+        docs = {}
+        for sid, sym in self.symbols.items():
+            if sym["test"] and not include_tests:
+                continue
+            name = sym["qual"].split(".")[-1]
+            tf = Counter(words(self.text.get(sid, "")))
+            for token in words(sym["qual"]) * RANK["name"] + words(sym["file"]) * RANK["path"]:
+                tf[token] += 1
+            docs[sid] = (tf, name.lower())
+        if not docs or not query:
+            return []
+        df = Counter()
+        for tf, _ in docs.values():
+            df.update(tf.keys())
+        avg = sum(sum(tf.values()) for tf, _ in docs.values()) / len(docs)
+        scores = {}
+        for sid, (tf, name) in docs.items():
+            length = sum(tf.values())
+            score = 0.0
+            for term, weight in query.items():
+                if term in tf:
+                    idf = math.log(1 + (len(docs) - df[term] + 0.5) / (df[term] + 0.5))
+                    score += min(weight, RANK["query_cap"]) * idf * tf[term] * 2.2 / (
+                        tf[term] + 1.2 * (1 - RANK["b"] + RANK["b"] * length / avg))  # fmt: skip
+            if name in idents and len(name) > 3:  # the issue names this symbol outright
+                score = score * RANK["named_mul"] + RANK["named_add"]
+            if sym["kind"] == "module":
+                score *= RANK["module"]
+            if score > 0:
+                scores[sid] = score
+        # A symbol next to other strong matches is more likely the place than an isolated one.
+        smooth = {}
+        for sid, score in scores.items():
+            near = [scores.get(n, 0.0) for n in (*self.out[sid], *self.inc[sid])]
+            smooth[sid] = score + RANK["smooth"] * sum(sorted(near, reverse=True)[:3])
+        return sorted(((s, sid) for sid, s in smooth.items()), reverse=True)[:limit]
+
+
+# ---- cache -----------------------------------------------------------------------------
+def load(root: str) -> Index:
+    stamp = hashlib.sha1()
+    for folder, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
+        for name in sorted(files):
+            if name.endswith(".py"):
+                info = os.stat(os.path.join(folder, name))
+                stamp.update(f"{folder}/{name}:{info.st_mtime_ns}:{info.st_size}".encode())
+    cache = os.path.join(tempfile.gettempdir(), f"cg_{stamp.hexdigest()[:16]}.json")
+    index = Index()
+    try:
+        with open(cache, encoding="utf-8") as handle:
+            saved = json.load(handle)
+        index.symbols, index.text = saved["symbols"], saved["text"]
+        index.out.update(saved["out"])
+        index.inc.update(saved["inc"])
+        return index
+    except (OSError, ValueError, KeyError):
+        pass
+    index.build(root)
+    try:
+        with open(cache, "w", encoding="utf-8") as handle:
+            json.dump({"symbols": index.symbols, "text": index.text, "out": index.out,
+                       "inc": index.inc}, handle)  # fmt: skip
+    except OSError:
+        pass
+    return index
+
+
+# ---- commands --------------------------------------------------------------------------
+def pick(index: Index, query: str) -> str | None:
+    found = index.find(query)
+    if not found:
+        close = index.rank(query, 5)
+        print(f"no symbol named {query!r}." + (" Closest:" if close else " Try: cg.py locate WORDS"))
+        for _, sid in close:
+            print("  " + index.label(sid))
+        return None
+    if len(found) > 1:
+        print(f"{len(found)} symbols match {query!r}; using the first. Others:")
+        for sid in found[1:6]:
+            print("  " + index.label(sid))
+    return found[0]
+
+
+def neighbours(index: Index, sid: str, table: dict, limit: int) -> list[str]:
+    order = {"calls": 0, "inherits": 1, "uses": 2, "maybe": 3}
+    items = sorted(table[sid].items(), key=lambda kv: (index.symbols[kv[0]]["test"], order[kv[1]]))
+    rows = [f"  {index.label(other)}" + ("  (possibly)" if kind == "maybe" else "")
+            + ("  (subclass)" if kind == "inherits" and table is index.inc else "")
+            for other, kind in items[:limit] if index.symbols[other]["kind"] != "module"
+            or table is index.inc]  # fmt: skip
+    if len(items) > limit:
+        rows.append(f"  ... {len(items) - limit} more")
+    return rows
+
+
+def cmd_locate(index: Index, args: list[str]) -> int:
+    ranked = index.rank(" ".join(args), 10)
+    if not ranked:
+        print("no match; try other words or grep")
+        return 0
+    for _, sid in ranked:
+        sym = index.symbols[sid]
+        callers = sum(1 for s in index.inc[sid] if not index.symbols[s]["test"])
+        tests = len(index.tests_for(sid, 2))
+        print(f"{sym['file']}:{sym['line']}  {sym['sig'] or sym['qual']}"
+              f"   [{callers} callers, {tests} tests]")  # fmt: skip
+        if sym["doc"]:
+            print(f"      {sym['doc']}")
+    print("next: cg.py show NAME  (source, callers, tests)")
+    return 0
+
+
+def cmd_show(index: Index, args: list[str]) -> int:
+    sid = pick(index, args[0])
+    if not sid:
+        return 0
+    sym = index.symbols[sid]
+    lines = index.text[sid].splitlines()
+    print(f"{sym['file']}:{sym.get('start', sym['line'])}-{sym['end']}  {sym['qual']}")
+    for number, line in enumerate(lines[:80], sym.get("start", sym["line"])):
+        print(f"{number:5d}  {line}")
+    if len(lines) > 80:
+        print(f"       ... {len(lines) - 80} more lines; read_file from line {sym['line'] + 80}")
+    for title, table in (("called or used by", index.inc), ("calls or uses", index.out)):
+        rows = neighbours(index, sid, table, 8)
+        if rows:
+            print(f"{title}:")
+            print("\n".join(rows))
+    tests = index.tests_for(sid)
+    if tests:
+        print("tests: " + "; ".join(index.label(t).split("  ")[1] + f" ({index.symbols[t]['file']})"
+                                    for _, t in tests[:4]))  # fmt: skip
+    return 0
+
+
+def cmd_callers(index: Index, args: list[str]) -> int:
+    sid = pick(index, args[0])
+    if not sid:
+        return 0
+    first = [s for s in index.inc[sid] if not index.symbols[s]["test"]]
+    if not first:
+        print(f"no callers of {index.symbols[sid]['qual']} found in the source "
+              "(it may be public API, or called through an object this index cannot follow)")  # fmt: skip
+        return 0
+    print(f"used by ({len(first)}):")
+    for source in first[:12]:
+        print(f"  {index.label(source)}" + ("  (possibly)" if index.inc[sid][source] == "maybe" else ""))
+    if len(first) > 12:
+        print(f"  ... {len(first) - 12} more")
+    second = Counter()
+    for source in first:
+        for upper in index.inc[source]:
+            if upper != sid and upper not in first and not index.symbols[upper]["test"]:
+                second[upper] += 1
+    if second:
+        print("one level further up:")
+        for upper, _ in second.most_common(8):
+            print("  " + index.label(upper))
+    return 0
+
+
+def cmd_tests(index: Index, args: list[str]) -> int:
+    sid = pick(index, args[0])
+    if not sid:
+        return 0
+    tests = index.tests_for(sid)
+    if not tests:
+        name = index.symbols[sid]["qual"].split(".")[-1]
+        print(f"no test reaches it through calls. Try: grep -rln {name} tests/")
+        return 0
+    files = Counter(index.symbols[t]["file"] for _, t in tests)
+    print(f"{len(tests)} tests in {len(files)} files reach {index.symbols[sid]['qual']}. Nearest:")
+    for level, test in tests[:8]:
+        sym = index.symbols[test]
+        print(f"  python -m pytest -q -x {sym['file']}::{sym['qual'].replace('.', '::')}"
+              + ("" if level == 1 else "   (names it)" if level == 9 else f"   ({level} calls away)"))  # fmt: skip
+    print("whole files: python -m pytest -q -x " + " ".join(f for f, _ in files.most_common(3)))
+    return 0
+
+
+def cmd_siblings(index: Index, args: list[str]) -> int:
+    sid = pick(index, args[0])
+    if not sid:
+        return 0
+    sym = index.symbols[sid]
+    name = sym["qual"].split(".")[-1]
+    same = [s for s in index.by_name_all(name) if s != sid and not index.symbols[s]["test"]]
+    family = set()
+    if "." in sym["qual"]:  # methods of classes related by inheritance come first
+        owner = f"{sym['file']}::{sym['qual'].rpartition('.')[0]}"
+        stack, family = [owner], {owner}
+        while stack:
+            node = stack.pop()
+            for other, kind in (*index.out.get(node, {}).items(), *index.inc.get(node, {}).items()):
+                if kind == "inherits" and other not in family:
+                    family.add(other)
+                    stack.append(other)
+    def related(s):
+        return f"{index.symbols[s]['file']}::{index.symbols[s]['qual'].rpartition('.')[0]}" in family
+    same.sort(key=lambda s: (not related(s), index.symbols[s]["file"] != sym["file"]))
+    shown = 0
+    for other in same[:3]:
+        print(f"--- {index.label(other)}" + ("  (related class)" if related(other) else ""))
+        print("\n".join(index.text[other].splitlines()[:30]))
+        shown += 1
+    if not shown:  # no namesake: fall back to look-alikes by text
+        ranked = [(s, o) for s, o in index.rank(sym["qual"] + " " + index.text[sid][:1500], 6)
+                  if o != sid and index.symbols[o]["kind"] == sym["kind"]]  # fmt: skip
+        if not ranked:
+            print("no similar code found")
+        for _, other in ranked[:3]:
+            print(f"--- {index.label(other)}  (similar text)")
+            print("\n".join(index.text[other].splitlines()[:25]))
+    return 0
+
+
+def cmd_outline(index: Index, args: list[str]) -> int:
+    rel = args[0].lstrip("./")
+    rows = sorted((m["line"], m) for m in index.symbols.values()
+                  if m["file"].endswith(rel) and m["kind"] != "module")  # fmt: skip
+    if not rows:
+        print(f"no Python file {rel!r} in the index")
+        return 0
+    print(rows[0][1]["file"])
+    for line, sym in rows[:150]:
+        depth = sym["qual"].count(".")
+        print(f"{line:5d}  {'    ' * depth}{sym['sig']}")
+    return 0
+
+
+def cmd_trace(index: Index, args: list[str]) -> int:
+    text = " ".join(args) if args else sys.stdin.read()
+    frames = re.findall(r'File "([^"]+\.py)", line (\d+)(?:, in (\w+))?', text)
+    seen = []
+    for path, line, name in frames:
+        hits = [s for s in index.find(f"{path.split('site-packages/')[-1]}:{line}")] or [
+            s for s in index.find(name or "") if index.symbols[s]["file"].endswith(os.path.basename(path))]  # fmt: skip
+        for sid in hits[:1]:
+            if sid not in seen:
+                seen.append(sid)
+    if not seen:
+        names = [n for n in dict.fromkeys(IDENT.findall(text)) if index.find(n)][:8]
+        if not names:
+            print("no traceback frames or known names in the text; use: cg.py locate WORDS")
+            return 0
+        seen = [index.find(n)[0] for n in names]
+    print("in call order, innermost last:")
+    for sid in seen[-10:]:
+        print("  " + index.label(sid))
+    return 0
+
+
+def _by_name_all(self: Index, name: str) -> list[str]:
+    return [s for s, m in self.symbols.items() if m["qual"].split(".")[-1] == name and m["kind"] != "module"]
+
+
+Index.by_name_all = _by_name_all  # works on a cached index too
+
+COMMANDS = {"locate": cmd_locate, "show": cmd_show, "callers": cmd_callers, "tests": cmd_tests,
+            "siblings": cmd_siblings, "outline": cmd_outline, "trace": cmd_trace}  # fmt: skip
+
+
+def repo_root() -> str:
+    for path in ("/workspace", os.getcwd()):
+        if os.path.isdir(os.path.join(path, ".git")):
+            return path
+    return os.getcwd()
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) < 1 or argv[0] not in COMMANDS or (len(argv) < 2 and argv[0] != "trace"):
+        print(__doc__.split("\n\n")[1])
+        return 1
+    root = os.environ.get("CG_ROOT") or repo_root()
+    return COMMANDS[argv[0]](load(root), argv[1:])
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

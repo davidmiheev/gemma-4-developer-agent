@@ -1,0 +1,14 @@
+# Locate-only episode for RL on graph-tool use: find the function to change, report it, stop.
+# No shell: the only ways to look at the repository are the cg skill, the built-in graph tools
+# and read_file. Scored offline against the reference patch (gda rl), never submitted.
+name: locator
+model: gemma-4-31b-it-qat-w4a16-ct
+instruction: !include prompts/system.md
+tools:
+  - read_file
+  - get_code_neighbors
+  - search_similar_code
+  - get_code_subgraph
+skills:
+  - skills/cg
+generate_content_config: !include configs/sampling.yaml
