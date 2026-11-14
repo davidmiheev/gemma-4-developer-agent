@@ -41,6 +41,59 @@ class Sequences(torch.utils.data.Dataset):
         return {"input_ids": ids, "labels": labels}
 
 
+class SparseLoss(torch.nn.Module):
+    """Next-token loss on the supervised positions only, in small chunks.
+
+    The model's own loss builds scores for every position over the 262k-token vocabulary and
+    keeps several copies for the backward pass: about 15 GiB for 2,048 tokens, which is what
+    ran the first GPU runs out of memory. Here the output layer is applied to the supervised
+    positions a chunk at a time, and each chunk's gradient is collected at the last hidden
+    state, so the memory needed no longer grows with the sequence.
+    """
+
+    def __init__(self, peft_model, chunk: int = 256):
+        super().__init__()
+        self.peft = peft_model
+        base = peft_model.base_model.model
+        self.body = getattr(base, base.base_model_prefix)
+        self.head = base.get_output_embeddings()
+        self.cap = getattr(base.config.get_text_config(), "final_logit_softcapping", None)
+        self.chunk = chunk
+        if getattr(base, "hf_device_map", None) is not None:
+            self.hf_device_map = base.hf_device_map  # tells Trainer not to move the model
+
+    def forward(self, input_ids, labels, attention_mask=None):
+        hidden = self.body(input_ids=input_ids, attention_mask=attention_mask).last_hidden_state
+        labels = labels.to(hidden.device)
+        keep = labels[:, 1:] != data_mod.IGNORE  # position t predicts token t + 1
+        states, targets = hidden[:, :-1][keep], labels[:, 1:][keep]
+        count = max(targets.numel(), 1)
+        device = self.head.weight.device
+        train = self.training and torch.is_grad_enabled()
+        leaf = states.detach().to(device).requires_grad_(train)
+        targets = targets.to(device)
+        total = torch.zeros((), device=device)
+        with torch.enable_grad() if train else torch.no_grad():
+            for start in range(0, targets.numel(), self.chunk):
+                logits = self.head(leaf[start : start + self.chunk]).float()
+                if self.cap is not None:
+                    logits = torch.tanh(logits / self.cap) * self.cap
+                part = torch.nn.functional.cross_entropy(
+                    logits, targets[start : start + self.chunk], reduction="sum"
+                )
+                if train:
+                    part.backward()
+                total += part.detach()
+        value = (total / count).to(hidden.device)
+        if not train:
+            return {"loss": value}
+        if leaf.grad is None:
+            return {"loss": states.sum() * 0.0}
+        grad = (leaf.grad / count).to(states.device, states.dtype)
+        surrogate = (states * grad).sum()  # same gradient as the true loss
+        return {"loss": surrogate + (value - surrogate.detach())}
+
+
 def collate(batch: list[dict], pad_id: int = 0) -> dict[str, torch.Tensor]:
     width = max(len(b["input_ids"]) for b in batch)
     ids = torch.full((len(batch), width), pad_id, dtype=torch.long)
@@ -88,11 +141,12 @@ def bench(model, sequences: list[dict], lengths: list[int]) -> list[dict]:
     decides between packed supervised training and anything heavier.
     """
     longest = max(sequences, key=lambda s: len(s["input_ids"]))
-    device = model.get_input_embeddings().weight.device
+    device = model.body.get_input_embeddings().weight.device
+    repeat = lambda xs, n: (xs * (n // len(xs) + 1))[:n]
     rows = []
     for length in sorted(lengths):
-        ids = (longest["input_ids"] * (length // len(longest["input_ids"]) + 1))[:length]
-        batch = torch.tensor([ids], device=device)
+        batch = torch.tensor([repeat(longest["input_ids"], length)], device=device)
+        labels = torch.tensor([repeat(longest["labels"], length)], device=device)
         row: dict = {"length": length}
         try:
             for i in range(torch.cuda.device_count()):
@@ -100,7 +154,7 @@ def bench(model, sequences: list[dict], lengths: list[int]) -> list[dict]:
             seconds = []
             for _ in range(2):  # the first pass includes warm-up
                 start = time.time()
-                model(input_ids=batch, labels=batch).loss.backward()
+                model(input_ids=batch, labels=labels)["loss"].backward()
                 model.zero_grad(set_to_none=True)
                 seconds.append(round(time.time() - start, 2))
             row.update(
@@ -112,7 +166,7 @@ def bench(model, sequences: list[dict], lengths: list[int]) -> list[dict]:
             if "out of memory" not in str(exc).lower():
                 raise
             model.zero_grad(set_to_none=True)
-            del batch
+            del batch, labels
             torch.cuda.empty_cache()
             row.update(fits=False, error=str(exc)[:1500])
         print(json.dumps({"bench": row}), flush=True)
@@ -218,8 +272,10 @@ def main(argv: list[str] | None = None) -> int:
     info.update(rank=args.rank, alpha=alpha, scale=alpha / args.rank, targets=args.targets,
                 trainable_parameters=trainable, pack=args.pack, max_tokens=args.max_tokens)  # fmt: skip
     print(json.dumps(info), flush=True)
+    peft_model, model = model, SparseLoss(model)
 
     if args.bench_lengths and not args.smoke:
+        model.train()
         rows = bench(model, train_seqs, args.bench_lengths)
         (out / "bench.json").write_text(json.dumps(rows, indent=2) + "\n")
         fitting = [r["length"] for r in rows if r["fits"]]
@@ -266,6 +322,7 @@ def main(argv: list[str] | None = None) -> int:
             lr_scheduler_type="cosine",
             logging_steps=1 if args.smoke else 10,
             save_strategy="no",
+            prediction_loss_only=True,
             report_to=[],
             bf16=not args.smoke and torch.cuda.is_available(),
             use_cpu=args.smoke,
@@ -280,7 +337,7 @@ def main(argv: list[str] | None = None) -> int:
     result = trainer.train()
     seconds = time.time() - start
     after = trainer.evaluate()["eval_loss"] if valid_seqs else None
-    model.save_pretrained(str(out / "adapter"), safe_serialization=True)
+    peft_model.save_pretrained(str(out / "adapter"), safe_serialization=True)
     config_path = out / "adapter" / "adapter_config.json"
     config = json.loads(config_path.read_text())
     config["base_model_name_or_path"] = args.base_model_name
