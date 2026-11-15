@@ -491,3 +491,30 @@ Quota left this week: about 0.7 hours.
 - The TPU probe sat in Kaggle's queue for 16 hours without starting and was pushed again.
 - `v3` (ref 58353446) is still pending 17 hours after submission.
 
+### 2026-11-15: v3 score, Berth check, thinking budget, RL smoke test
+
+- **`v3` scored 0.17** on the public leaderboard (ref 58353446), level with Budget-Fit (0.17);
+  baseline 0.15, `v4_graph` 0.10. It stayed pending for about 18 hours before the score appeared.
+- **Berth works in our sandbox.** `gda-berth-controls` (CPU): on 11 of 12 repositories the
+  reference patch resolves and the empty patch does not; `prettytable_468` fails both (pytest
+  exit code 4, a usage error, not looked into). About 2 minutes per task for set-up and grading.
+- **Thinking budget stays at 1,024.** I had cut it to 512 to shorten episodes without
+  evidence. Measured on pilots 2 and 4: the budget is enforced (90th percentile 1,022
+  tokens), the median call thinks for about 150 tokens, 26-28% of calls think for more than
+  512, and those hold about a third of all thinking tokens. A 512 budget would truncate a
+  quarter of the calls of the runs that scored 0.60, and the deployed agent runs with 4,096,
+  so the cut is an experiment to run, not a default.
+- **RL smoke test `gda-rl-smoke`** (2 x T4, E4B QAT checkpoint in 4-bit, the 34 pilot-2
+  trajectories with advantage +1 / -1, 4,096-token cap): after four failed starts (the 12B QAT
+  checkpoint on Kaggle does not load: "incomplete metadata"; memory reserve too large for a
+  T4; two places in the script that assumed a model spread over several GPUs) the fifth ran
+  end to end in 16.8 min: weighted loss, held-out loss, per-sign check, adapter saved.
+  Only 2 update steps fit in the time limit, so it validates the plumbing, not the method.
+  Loss on good runs 0.774 to 0.700, on bad runs 0.682 to 0.606: both fell. A policy-gradient
+  step should push bad runs up; with 2 updates the direction depends on which sequences were
+  drawn, but it also points at a design issue: runs of the same task share most of their text
+  (prompt, early calls), so +1 / -1 on whole trajectories largely moves both together. The
+  first real round should weight only the steps after two runs diverge, or use more updates,
+  and must show bad-run loss rising before its adapter is evaluated.
+- GPU quota for the week is used up (reset 2026-11-21 00:00 UTC).
+
