@@ -421,3 +421,25 @@ session (TpuV5E8), on TPU quota.
   whether tests and snippets can be run, whether the packed libraries arrive, and whether the
   reminder makes the model stop.
 
+### Locate pilot 3: `gda-locate-pilot3` (2026-11-15) - the model server stopped answering
+
+`locate_trace`, 48 episodes started, 1.5 quota hours. The last model reply came 216 s after
+the first; from then on every episode waited out its 6-minute cap with no calls (38 of 48).
+The kernel does not keep the server's log, so the cause is unknown. No tool call was in
+flight that could explain it (the last ones were two `locate` calls and `read_file`), and
+pilots 1 and 2 ran the same server set-up for 82 and 55 minutes without a stall.
+
+What the 10 episodes that ran do show:
+
+- **Code runs in the sandbox.** `cg run -c` with the issue's reproduction (FastAPI app, pydantic
+  models) finished in 1 s and listed 69 executed functions: the task's dependencies import.
+- **The packed libraries arrive.** `refs` gave type-resolved answers (3 calls, none fell back).
+- **The call reminder looks effective but the sample is tiny:** of 5 episodes that were told
+  "write the report now", 4 made no further call and 1 made one. `read_file` calls are not
+  counted by the script, and 3 of the first 8 episodes still hit the 10-call cap.
+- 3 of the 4 reports named a changed function.
+
+Kernel changes: no reply for 8 minutes now stops the run (`GDA_STALL`), and the end of the
+server log plus its error lines are saved as `vllm_tail.log`. `gda-locate-pilot4` repeats the
+run (2 runs per task, wall cap 28 min) to see whether the stall comes back.
+

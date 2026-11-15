@@ -422,9 +422,34 @@ class WallLimit(Exception):
     """Raised between tasks when the kernel's own wall-clock allowance is used up."""
 
 
+LAST_REPLY = {"at": None, "stalled": False}  # time of the last model reply; see record_llm_call
+VLLM_LOG = {"path": None}
+STALL_MINUTES = 8.0
+
+
 def out_of_time() -> bool:
+    """Stop starting tasks at the wall limit, or when the model server has gone quiet.
+
+    A run on 2026-11-15 kept going for 30 minutes after the server stopped answering; every
+    episode then waits for its own time cap and the quota is spent on nothing.
+    """
+    if LAST_REPLY["at"] and (time.time() - LAST_REPLY["at"]) / 60.0 > STALL_MINUTES:
+        if not LAST_REPLY["stalled"]:
+            LAST_REPLY["stalled"] = True
+            log(f"GDA_STALL no model reply for {STALL_MINUTES} min; skipping the remaining tasks")
+        return True
     limit = CONFIG.get("max_wall_minutes")
     return bool(limit) and (time.time() - T0) / 60.0 > float(limit)
+
+
+def save_vllm_log_tail() -> None:
+    """Keep the end of the server log and its error lines with the outputs."""
+    try:
+        lines = Path(VLLM_LOG["path"]).read_text(errors="replace").splitlines()
+        bad = [ln for ln in lines if re.search(r"error|exception|traceback|killed|out of memory|abort", ln, re.I)]
+        (OUT / "vllm_tail.log").write_text("\n".join(["# error lines", *bad[-200:], "# tail", *lines[-300:]]) + "\n")
+    except Exception as exc:  # noqa: BLE001
+        log(f"could not save the vLLM log: {exc}")
 
 
 # --------------------------------------------------------------------------- controls mode
@@ -631,6 +656,7 @@ def run_agents() -> None:
     server.start()
     startup_seconds = round(time.time() - start, 1)
     log(f"vLLM ready in {startup_seconds}s")
+    VLLM_LOG["path"] = server.log_path
     try:  # which sampling defaults does the server apply when a request omits them?
         server_log = Path(server.log_path).read_text(errors="replace")
         for line in server_log.splitlines():
@@ -729,6 +755,7 @@ def run_agents() -> None:
     except WallLimit:
         pass
     finally:
+        save_vllm_log_tail()
         try:
             server.stop()
         except Exception as exc:
@@ -759,6 +786,7 @@ def _plain(value):
 
 def record_llm_call(kwargs, response) -> None:
     """Append one model call (exact request messages, tools, reply) to the run's capture file."""
+    LAST_REPLY["at"] = time.time()
     try:
         run = CURRENT_RUN.get()
         response_id = getattr(response, "id", None)
