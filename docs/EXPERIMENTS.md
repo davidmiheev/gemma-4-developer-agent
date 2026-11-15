@@ -370,3 +370,34 @@ session (TpuV5E8), on TPU quota.
 
 `gda-locate-pilot2`: the graph arm again with these fixes, same tasks, 3 runs.
 
+### Locate pilot 2: `gda-locate-pilot2` (2026-11-15) - the graph script works and is used
+
+`locate_graph` with the fixes, same 40 tasks, wall cap 50 min: 65 episodes, 1.84 quota hours.
+
+| | Pilot 1 graph | Pilot 1 grep | Pilot 2 graph |
+| --- | --- | --- | --- |
+| Episodes | 93 | 92 | 65 |
+| Named a changed function (main or other place) | 14 | 16 | 31 |
+| Right file only | 11 | 9 | 14 |
+| Wrong place | 3 | 1 | 7 |
+| No report | 65 | 66 | 13 |
+| Mean reward | 0.144 | 0.161 | 0.397 |
+
+- `cg` indexed the repository in every call: 353 calls with a result, 32 "no such name"
+  answers, 26 refused at the call cap. No `positional_args`, one `list_skills`.
+- The model moved to `cg` almost entirely: 411 `cg` calls (about 230 `show`, 125 `locate`,
+  22 `outline`, 11 `callers`), 216 `read_file`, 5 built-in graph calls (95 in pilot 1).
+  `siblings` was never called.
+- **Not comparable with the grep arm yet:** the two arms ran under different caps. A grep run
+  under the new caps is needed before saying the graph script beats grep.
+- **The model does not stop at 6 calls.** 30 runs ended at the 10-call cap and 29 at the
+  6-minute cap; only 6 stopped by themselves. Episodes took 306 s on average, so only 65 of
+  the planned 120 fit. Fix: the script now counts its own calls and ends its output with a
+  reminder from the fourth call ("write the report now" at the sixth).
+- The harness's wrapper file `.adk_exec_*.py` took the top two `locate` lines; dot-files are
+  now skipped. Arguments wrapped in quotes are accepted.
+- **Too little and too long for a training round.** 17 tasks had reward spread, giving 34
+  trajectories with advantage +1 or -1 (406 steps). Contexts are longer than planned: median
+  9.5k prompt tokens at the last step, 736k tokens at a 12k cap, about 4.8 quota hours to
+  train once, against 3.3 left. No training this week.
+

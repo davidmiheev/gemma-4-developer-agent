@@ -27,6 +27,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from collections import Counter, defaultdict
 
 SKIP_DIRS = {"node_modules", "site-packages", "build", "dist", "venv", "env", "__pycache__",
@@ -87,7 +88,8 @@ class Index:
             dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
             for name in sorted(files):
                 path = os.path.join(folder, name)
-                if not name.endswith(".py") or os.path.getsize(path) > MAX_FILE_BYTES:
+                if (not name.endswith(".py") or name.startswith(".")  # .adk_exec_*.py: harness wrapper
+                        or os.path.getsize(path) > MAX_FILE_BYTES):  # fmt: skip
                     continue
                 rel = os.path.relpath(path, root).replace("\\", "/")
                 try:
@@ -851,6 +853,7 @@ def arguments(argv: list[str]) -> list[str]:
     """Forgiving argument handling: callers pass "locate foo bar" as one string, put the
     command after other items, or leave it out."""
     words = []
+    argv = [a.strip().strip("\"'`") for a in argv if a.strip().strip("\"'`")]
     for item in argv:
         words.extend(item.split() if not words and " " in item and item.split()[0] in COMMANDS else [item])
     while words and words[0] not in COMMANDS and (words[0].startswith("-") or words[0].endswith("cg.py")):
@@ -860,12 +863,51 @@ def arguments(argv: list[str]) -> list[str]:
     return words
 
 
+def call_note(root: str) -> str:
+    """Count the calls of this episode in a temp file and remind the caller of the budget.
+
+    The model cannot count its own tool calls and the harness ends a run at its cap without a
+    final turn, so the script says when it is time to stop (CG_CALLS, default 6).
+    """
+    budget = int(os.environ.get("CG_CALLS", "6"))
+    if budget <= 0:
+        return ""
+    path = os.path.join(tempfile.gettempdir(), "cg_calls_" + hashlib.sha1(root.encode()).hexdigest()[:10])
+    try:
+        if time.time() - os.path.getmtime(path) > 900:  # a leftover from an earlier episode
+            os.remove(path)
+        with open(path, encoding="utf-8") as handle:
+            used = int(handle.read().strip() or 0)
+    except (OSError, ValueError):
+        used = 0
+    used += 1
+    try:
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(str(used))
+    except OSError:
+        return ""
+    if used >= budget:
+        return f"[cg call {used}: your tool calls are used up. Write the report now; do not call a tool again.]"
+    if used >= budget - 2:
+        return f"[cg call {used}: at most {budget - used} more tool call(s), then write the report.]"
+    return ""
+
+
 def main(argv: list[str]) -> int:
+    root = repo_root()
+    try:
+        return dispatch(argv, root)
+    finally:
+        note = call_note(root)
+        if note:
+            print(note)
+
+
+def dispatch(argv: list[str], root: str) -> int:
     argv = arguments(argv)
     if len(argv) < 1 or (len(argv) < 2 and argv[0] != "trace"):
         print(__doc__.split("\n\n")[1])
         return 1
-    root = repo_root()
     if argv[0] == "run":  # needs no index
         return cmd_run(Index(), argv[1:], root)
     index = load(root)
