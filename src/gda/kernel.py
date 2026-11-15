@@ -148,6 +148,7 @@ def train_config(
     runs: list[dict[str, Any]] | None,
     data_files: list[str],
     model: str = TRAIN_MODEL,
+    extra_datasets: list[str] | None = None,
 ) -> dict[str, Any]:
     """Config for the training kernel. ``runs`` of None gives the free preflight check."""
     files = {
@@ -160,6 +161,7 @@ def train_config(
         "data_files": data_files,
         "files": files,
         "runs": runs or [],
+        "extra_datasets": list(extra_datasets or []),
     }
 
 
@@ -221,7 +223,7 @@ def build(
     if config.get("task_dataset"):
         metadata["dataset_sources"] = [*metadata["dataset_sources"], config["task_dataset"]]
     if training:
-        metadata["dataset_sources"] = [DATASETS[0], KIT_DATASET]
+        metadata["dataset_sources"] = [DATASETS[0], KIT_DATASET, *config.get("extra_datasets", [])]
         metadata["model_sources"] = [TRAIN_MODEL_SOURCE.format(model=config["model"])]
     (out / "kernel-metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
     return out

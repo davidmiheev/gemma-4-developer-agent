@@ -152,7 +152,9 @@ def _cmd_kernel(args: argparse.Namespace) -> int:
             ]  # fmt: skip
             if not args.bench_only:
                 runs.append({"name": "bnb4", "args": [*common, "--load-4bit"], "fallback": True})
-        config = kernel.train_config(runs, args.data_files)
+        for run in runs or []:
+            run["args"] += args.extra_args or []
+        config = kernel.train_config(runs, args.data_files, args.model, args.extra_dataset)
         accelerator = "cpu" if args.preflight else args.accelerator
         out = kernel.build(args.slug, config, accelerator, owner=args.owner)
         print(f"built {out} (mode={config['mode']}, accelerator={accelerator})")
@@ -309,6 +311,11 @@ def main(argv: list[str] | None = None) -> int:
     kp.add_argument("--max-tokens", type=int, help="train at this length without measuring first")
     kp.add_argument("--full-precision", action="store_true", help="with --max-tokens: not 4-bit")
     kp.add_argument("--grad-accum", type=int, default=4)
+    kp.add_argument("--model", default=kernel.TRAIN_MODEL, help="Transformers variation of google/gemma-4")
+    kp.add_argument("--extra-dataset", action="append", metavar="OWNER/SLUG",
+                    help="attach this dataset too (for --data-files that are not in the public kit)")  # fmt: skip
+    kp.add_argument("--extra-args", nargs=argparse.REMAINDER,
+                    help="everything after this is passed to training/train_lora.py")  # fmt: skip
     kp = ksub.add_parser("compile", help="compile bundles with the official compiler (CPU, free)")
     kp.add_argument("submission_dirs", nargs="+")
     kp.add_argument("--slug", required=True)

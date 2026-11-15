@@ -147,6 +147,10 @@ def build_sequences(paths: list[str], max_tokens: int, pack: str, stop_id: int |
             ]  # fmt: skip
 
     train_seqs, valid_seqs = to_seqs(train), to_seqs(valid)
+    for seq in train_seqs:
+        seq["advantage"] = seq["weight"]
+    for seq in valid_seqs:  # held-out loss is the plain one; the advantage is kept for by_sign()
+        seq["advantage"], seq["weight"] = seq["weight"], 1.0
     info = {
         "trajectories_train": len(train), "trajectories_valid": len(valid),
         "sequences_train": len(train_seqs), "sequences_valid": len(valid_seqs),
@@ -154,6 +158,34 @@ def build_sequences(paths: list[str], max_tokens: int, pack: str, stop_id: int |
         "supervised_tokens_train": sum(x != data_mod.IGNORE for s in train_seqs for x in s["labels"]),
     }  # fmt: skip
     return train_seqs, valid_seqs, info
+
+
+def by_sign(model, sequences: list[dict], vocab: int | None, per_sign: int = 6) -> dict | None:
+    """Plain loss on sequences from better-than-average and worse-than-average runs.
+
+    The check that a policy-gradient step did what it should: afterwards the model must find
+    the replies of good runs more likely (loss down) and those of bad runs less likely (up).
+    None when the data carries no advantages (ordinary imitation training).
+    """
+    groups = {"good_runs": [s for s in sequences if s.get("advantage", 1.0) > 0][:per_sign],
+              "bad_runs": [s for s in sequences if s.get("advantage", 1.0) < 0][:per_sign]}  # fmt: skip
+    if not groups["bad_runs"]:
+        return None
+    device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
+    was_training = model.training
+    model.eval()
+    out = {}
+    with torch.no_grad():
+        for name, group in groups.items():
+            losses = []
+            for seq in group:
+                batch = collate([Sequences([seq], vocab)[0]])
+                batch.pop("weights")
+                losses.append(float(model(**{k: v.to(device) for k, v in batch.items()})["loss"]))
+            out[name] = round(sum(losses) / len(losses), 4) if losses else None
+            out[name + "_sequences"] = len(losses)
+    model.train(was_training)
+    return out
 
 
 def bench(model, sequences: list[dict], lengths: list[int]) -> list[dict]:
@@ -262,7 +294,7 @@ def main(argv: list[str] | None = None) -> int:
         model = AutoModelForCausalLM.from_pretrained(model_id)
         vocab = model.config.vocab_size
         limit = getattr(model.config, "n_positions", 512)
-        train_seqs = [{"input_ids": s["input_ids"][-limit:], "labels": s["labels"][-limit:]}
+        train_seqs = [{**s, "input_ids": s["input_ids"][-limit:], "labels": s["labels"][-limit:]}
                       for s in train_seqs[:8]]  # fmt: skip
         valid_seqs = train_seqs[:2]
         args.targets, args.max_steps, args.grad_accum = ["c_attn"], 2, 1
@@ -384,14 +416,17 @@ def main(argv: list[str] | None = None) -> int:
         callbacks=[Deadline(args.max_minutes or 1e9)],
     )
     before = trainer.evaluate()["eval_loss"] if valid_seqs else None
+    signs = {"train_before": by_sign(model, train_seqs, vocab), "heldout_before": by_sign(model, valid_seqs, vocab)}
+    print(json.dumps({"by_sign_before": signs}), flush=True)
     start = time.time()
     result = trainer.train()
     seconds = time.time() - start
     after = trainer.evaluate()["eval_loss"] if valid_seqs else None
+    signs.update(train_after=by_sign(model, train_seqs, vocab), heldout_after=by_sign(model, valid_seqs, vocab))
     save_adapter()
     summary = {
         **info, "train_loss": result.training_loss, "eval_loss_before": before,
-        "eval_loss_after": after, "train_seconds": round(seconds, 1),
+        "eval_loss_after": after, "loss_by_advantage_sign": signs, "train_seconds": round(seconds, 1),
         "tokens_per_second": round(
             result.global_step * args.grad_accum * info["tokens_train"]
             / max(info["sequences_train"], 1) / max(seconds, 1e-9)
