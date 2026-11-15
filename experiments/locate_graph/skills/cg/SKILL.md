@@ -13,6 +13,7 @@ Call run_skill_script with skill_name cg, file_path scripts/cg.py and args as a 
 - ["tests", "NAME"] lists the tests that reach NAME as pytest commands.
 - ["siblings", "NAME"] prints same-named methods in related classes, or look-alike functions.
 - ["outline", "path/to/file.py"] prints a file as signatures only.
+- ["run", "tests/test_x.py::test_name"] or ["run", "-c", "python code"] runs it and lists the source functions that executed, with the error.
 - ["trace", "pasted traceback text"] lists the functions named in a traceback, in call order.
 
 An unknown NAME prints the closest names instead of an error.

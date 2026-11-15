@@ -8,6 +8,8 @@
     cg.py siblings SYMBOL      same-named methods in related classes, look-alike functions
     cg.py outline FILE         a file as signatures only
     cg.py trace TEXT           functions named in a pasted traceback, in call order
+    cg.py run TEST_OR_CODE     run one test (path::name), a script, or -c "code" and list
+                               the source functions that really executed, plus the error
 
 SYMBOL is a name, Class.method, or path.py:LINE. Standard library only. The index is built
 from the sources with ``ast`` (calls, uses, inheritance, tests) and cached in the temp
@@ -22,6 +24,7 @@ import json
 import math
 import os
 import re
+import subprocess
 import sys
 import tempfile
 from collections import Counter, defaultdict
@@ -613,6 +616,201 @@ def cmd_trace(index: Index, args: list[str]) -> int:
     return 0
 
 
+# ---- run: what really executes ------------------------------------------------------------
+# The child process below runs the test or code under a profiler and writes what it saw as
+# JSON. It is a string because it must run with the repository's interpreter and imports.
+RUN_CHILD = r"""
+import json, os, signal, sys, traceback
+root, mode, target, out, limit = sys.argv[1:6]
+root = os.path.realpath(root)
+os.chdir(root)
+for extra in (os.path.join(root, "src"), root):
+    if os.path.isdir(extra) and extra not in sys.path:
+        sys.path.insert(0, extra)
+SKIP = ("site-packages", ".venv", ".tox", "node_modules")
+known, calls, state = {}, {}, {"error": None, "stack": [], "tests": {}, "notes": []}
+
+def classify(filename):
+    kind = known.get(filename)
+    if kind is None:
+        real = os.path.realpath(filename)
+        rel = real[len(root) + 1:] if real.startswith(root + os.sep) else None
+        parts = rel.split(os.sep) if rel else []
+        if not rel or any(p in SKIP for p in parts) or not rel.endswith(".py"):
+            kind = ""
+        elif (parts[-1].startswith("test_") or parts[-1].endswith("_test.py")
+              or parts[-1] == "conftest.py" or "tests" in parts or "test" in parts):
+            kind = ""
+        else:
+            kind = rel
+        known[filename] = kind
+    return kind
+
+def profile(frame, event, arg):
+    if event != "call":
+        return
+    code = frame.f_code
+    rel = classify(code.co_filename)
+    if not rel or code.co_name in ("<module>", "<genexpr>", "<listcomp>", "<lambda>"):
+        return
+    key = (rel, code.co_firstlineno, getattr(code, "co_qualname", code.co_name))
+    record = calls.get(key)
+    if record is not None:
+        record[1] += 1
+        return
+    if len(calls) >= 3000:
+        return
+    depth, back = 0, frame.f_back
+    while back is not None:
+        name = back.f_code.co_filename
+        if name.startswith("<frozen importlib"):
+            return  # runs while a module is being imported: definitions, not behaviour
+        if classify(name):
+            depth += 1
+        back = back.f_back
+    calls[key] = [len(calls), 1, depth]
+
+def frames_of(tb):
+    rows = []
+    for item in traceback.extract_tb(tb):
+        real = os.path.realpath(item.filename)
+        if real.startswith(root + os.sep) and "site-packages" not in real and os.path.isfile(real):
+            rows.append([real[len(root) + 1:], item.lineno, item.name, (item.line or "").strip()[:120]])
+    return rows[-8:]
+
+def record_error(kind, value, tb):
+    text = "".join(traceback.format_exception_only(kind, value)).strip()
+    state["error"] = text[:600]
+    state["stack"] = frames_of(tb)
+
+def on_alarm(signum, frame):
+    rows, back = [], frame
+    while back is not None:
+        rel = classify(back.f_code.co_filename)
+        if rel:
+            rows.append([rel, back.f_lineno, back.f_code.co_name, ""])
+        back = back.f_back
+    state["stack"] = rows[:8][::-1]
+    state["error"] = "still running after %s s; stopped. It was executing the frames below" % limit
+    finish(3)
+
+def finish(code):
+    sys.setprofile(None)
+    state["calls"] = [[k[0], k[1], k[2], v[0], v[1], v[2]] for k, v in calls.items()]
+    with open(out, "w") as handle:
+        json.dump(state, handle)
+    os._exit(code)
+
+signal.signal(signal.SIGALRM, on_alarm)
+signal.alarm(max(int(float(limit)), 1))
+sink = open(os.devnull, "w")
+real_out, real_err = sys.stdout, sys.stderr
+try:
+    if mode == "test":
+        import pytest
+
+        class Watch:
+            @pytest.hookimpl(hookwrapper=True)
+            def pytest_runtest_protocol(self, item, nextitem):
+                sys.setprofile(profile)
+                yield
+                sys.setprofile(None)
+
+            def pytest_runtest_logreport(self, report):
+                if report.when == "call" or report.outcome != "passed":
+                    state["tests"][report.outcome] = state["tests"].get(report.outcome, 0) + 1
+
+            def pytest_exception_interact(self, node, call, report):
+                if state["error"] is None and call.excinfo is not None:
+                    record_error(call.excinfo.type, call.excinfo.value, call.excinfo.tb)
+
+            def pytest_collectreport(self, report):
+                if report.failed:
+                    state["notes"].append(str(report.longrepr)[-500:])
+
+        sys.stdout = sys.stderr = sink
+        code = pytest.main(["-x", "-q", "-p", "no:cacheprovider", "-o", "addopts=", target],
+                           plugins=[Watch()])
+        state["exit"] = int(code)
+    else:
+        sys.stdout = sys.stderr = sink
+        sys.argv = [target]
+        try:
+            if mode == "code":
+                program = compile(target, "<code>", "exec")
+                sys.setprofile(profile)
+                exec(program, {"__name__": "__main__"})
+            else:
+                import runpy
+                sys.setprofile(profile)
+                runpy.run_path(target, run_name="__main__")
+        except SystemExit:
+            pass
+        except BaseException:
+            sys.setprofile(None)
+            record_error(*sys.exc_info())
+except BaseException:
+    sys.setprofile(None)
+    state["notes"].append(traceback.format_exc()[-600:])
+finish(0)
+"""
+
+
+def cmd_run(index: Index, args: list[str], root: str = "") -> int:
+    root = root or repo_root()
+    if args[0] == "-c":
+        mode, target = "code", " ".join(args[1:])
+    elif "::" in args[0] or is_test_path(args[0].split("::")[0]):
+        mode, target = "test", args[0]
+    elif args[0].endswith(".py") and os.path.isfile(os.path.join(root, args[0])):
+        mode, target = "file", args[0]
+    else:
+        mode, target = "code", " ".join(args)
+    limit = float(os.environ.get("CG_RUN_SECONDS", "20"))
+    out = os.path.join(tempfile.gettempdir(), f"cg_run_{os.getpid()}.json")
+    try:
+        done = subprocess.run([sys.executable, "-c", RUN_CHILD, root, mode, target, out, str(limit)],
+                              capture_output=True, text=True, timeout=limit + 8, check=False)  # fmt: skip
+        tail = (done.stderr or "").strip()[-300:]
+    except subprocess.TimeoutExpired:
+        tail = "the process did not stop and was killed"
+    try:
+        with open(out, encoding="utf-8") as handle:
+            state = json.load(handle)
+        os.remove(out)
+    except (OSError, ValueError):
+        print(f"could not run {target!r}: {tail or 'no output'}")
+        return 0
+    tests = state.get("tests") or {}
+    if mode == "test" and not tests and not state.get("error"):
+        note = (state.get("notes") or [tail or "pytest collected nothing"])[-1].strip().splitlines()
+        print(f"no test ran for {target!r}: " + " | ".join(note[-3:])[:400])
+        print("give one test as path/to/test_file.py::test_name (see: cg.py tests NAME)")
+        return 0
+    if tests:
+        print("result: " + ", ".join(f"{n} {k}" for k, n in sorted(tests.items())))
+    if state.get("error"):
+        print("error: " + " | ".join(state["error"].splitlines()[-3:]))
+        if state.get("stack"):
+            print("where (innermost last):")
+            for rel, line, name, text in state["stack"]:
+                print(f"  {rel}:{line}  {name}" + (f"    {text}" if text else ""))
+    elif not tests:
+        print("result: finished without an error")
+    calls = sorted(state.get("calls") or [], key=lambda c: c[3])
+    if not calls:
+        print("no function of the repository's source was executed")
+        return 0
+    floor = min(c[5] for c in calls)
+    print(f"executed {len(calls)} source functions, in order of first call (indent = call depth):")
+    for rel, line, name, _, count, depth in calls[:40]:
+        print(f"  {'  ' * min(depth - floor, 6)}{rel}:{line}  {name}" + (f"  x{count}" if count > 1 else ""))
+    if len(calls) > 40:
+        files = Counter(c[0] for c in calls[40:])
+        print(f"  ... {len(calls) - 40} more, mostly in " + ", ".join(f for f, _ in files.most_common(3)))
+    return 0
+
+
 def _by_name_all(self: Index, name: str) -> list[str]:
     return [s for s, m in self.symbols.items() if m["qual"].split(".")[-1] == name and m["kind"] != "module"]
 
@@ -620,7 +818,7 @@ def _by_name_all(self: Index, name: str) -> list[str]:
 Index.by_name_all = _by_name_all  # works on a cached index too
 
 COMMANDS = {"locate": cmd_locate, "show": cmd_show, "callers": cmd_callers, "tests": cmd_tests,
-            "siblings": cmd_siblings, "outline": cmd_outline, "trace": cmd_trace}  # fmt: skip
+            "siblings": cmd_siblings, "outline": cmd_outline, "trace": cmd_trace, "run": cmd_run}  # fmt: skip
 
 
 def repo_root() -> str:
@@ -668,6 +866,8 @@ def main(argv: list[str]) -> int:
         print(__doc__.split("\n\n")[1])
         return 1
     root = repo_root()
+    if argv[0] == "run":  # needs no index
+        return cmd_run(Index(), argv[1:], root)
     index = load(root)
     if len(index.symbols) < 3:
         print(f"no Python sources found under {root}; use read_file")
@@ -676,4 +876,7 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except BrokenPipeError:
+        sys.exit(0)

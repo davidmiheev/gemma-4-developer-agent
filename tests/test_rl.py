@@ -66,3 +66,20 @@ def test_skill_copy_of_cg_is_current():
     source = (root / "tools" / "cg.py").read_text()
     for copy in root.glob("experiments/*/skills/cg/scripts/cg.py"):
         assert copy.read_text() == source, f"{copy} differs from tools/cg.py: copy it again"
+
+
+def test_cg_run_lists_executed_functions(tmp_path):
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "__init__.py").write_text(
+        "def outer(x):\n    return inner(x)\n\n\ndef inner(x):\n    return 1 // x\n")
+    script = Path(__file__).resolve().parents[1] / "tools" / "cg.py"
+    done = subprocess.run([sys.executable, str(script), "run", "-c", "import pkg; pkg.outer(0)"],
+                          capture_output=True, text=True, env={"CG_ROOT": str(tmp_path), "PATH": ""},
+                          cwd=tmp_path, check=False)  # fmt: skip
+    assert "ZeroDivisionError" in done.stdout
+    assert "pkg/__init__.py:5  inner" in done.stdout
+    assert done.stdout.index("outer") < done.stdout.rindex("inner")
