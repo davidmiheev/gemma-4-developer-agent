@@ -66,8 +66,11 @@ class SparseLoss(torch.nn.Module):
         self.chunk = chunk
         # Tells Trainer the model is already placed: it must neither move it nor wrap it in
         # DataParallel. A model that fits one GPU has no map of its own.
-        placed = getattr(base, "hf_device_map", None) or ({"": 0} if torch.cuda.is_available() else None)
-        if placed is not None:
+        placed = getattr(base, "hf_device_map", None)
+        if placed is None and torch.cuda.is_available():  # read the placement off the weights
+            placed = {str(i): d for i, d in enumerate(sorted(
+                {p.device.index for p in base.parameters() if p.device.type == "cuda"}))}  # fmt: skip
+        if placed:
             self.hf_device_map = placed
 
     def forward(self, input_ids, labels, attention_mask=None, weights=None):
@@ -395,24 +398,26 @@ def main(argv: list[str] | None = None) -> int:
         config["base_model_name_or_path"] = args.base_model_name
         config_path.write_text(json.dumps(config, indent=2) + "\n")
 
+    training_args = TrainingArguments(
+        output_dir=str(out / "checkpoints"),
+        per_device_train_batch_size=1,
+        per_device_eval_batch_size=1,
+        gradient_accumulation_steps=args.grad_accum,
+        learning_rate=args.lr,
+        num_train_epochs=args.epochs,
+        max_steps=args.max_steps,
+        lr_scheduler_type="cosine",
+        logging_steps=1 if args.smoke else 10,
+        save_strategy="no",
+        prediction_loss_only=True,
+        report_to=[],
+        bf16=not args.smoke and torch.cuda.is_available(),
+        use_cpu=args.smoke,
+    )
+    training_args._n_gpu = min(training_args.n_gpu, 1)  # one copy of the model, never DataParallel
     trainer = Trainer(
         model=model,
-        args=TrainingArguments(
-            output_dir=str(out / "checkpoints"),
-            per_device_train_batch_size=1,
-            per_device_eval_batch_size=1,
-            gradient_accumulation_steps=args.grad_accum,
-            learning_rate=args.lr,
-            num_train_epochs=args.epochs,
-            max_steps=args.max_steps,
-            lr_scheduler_type="cosine",
-            logging_steps=1 if args.smoke else 10,
-            save_strategy="no",
-            prediction_loss_only=True,
-            report_to=[],
-            bf16=not args.smoke and torch.cuda.is_available(),
-            use_cpu=args.smoke,
-        ),
+        args=training_args,
         train_dataset=Sequences(train_seqs, vocab),
         eval_dataset=Sequences(valid_seqs, vocab) if valid_seqs else None,
         data_collator=collate,
