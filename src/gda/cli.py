@@ -161,6 +161,7 @@ def _cmd_kernel(args: argparse.Namespace) -> int:
     task_ids = kernel.read_task_ids(args.tasks_file)
     if args.kernel_command == "controls":
         config = kernel.controls_config(task_ids, args.concurrency)
+        config["task_dataset"] = args.task_dataset
     else:
         overrides = {}
         for item in args.eval_override or []:
@@ -174,6 +175,7 @@ def _cmd_kernel(args: argparse.Namespace) -> int:
             concurrency=args.rollout_concurrency,
             eval_overrides=overrides,
             adapter_kernels=dict(item.split("=", 1) for item in args.adapter_from or []),
+            task_dataset=args.task_dataset,
         )
     out = kernel.build(args.slug, config, args.accelerator, owner=args.owner)
     n_tasks = len(task_ids) if task_ids else "all"
@@ -262,6 +264,8 @@ def main(argv: list[str] | None = None) -> int:
         kp.add_argument("--accelerator", choices=sorted(kernel.ACCELERATORS), default=default_acc)
         kp.add_argument("--owner", help="Kaggle user name (default: $KAGGLE_USERNAME)")
         kp.add_argument("--push", action="store_true", help="push and run on Kaggle now")
+        kp.add_argument("--task-dataset", metavar="OWNER/SLUG",
+                        help="take tasks from this dataset in the competition layout")  # fmt: skip
 
     kp = ksub.add_parser("controls", help="grade gold and empty patches, no model")
     add_build_args(kp, "cpu")

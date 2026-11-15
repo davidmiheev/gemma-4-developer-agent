@@ -85,11 +85,28 @@ def find_parent(pattern: str, what: str) -> Path:
     return Path(sorted(hits)[0]).parent
 
 
-COMP = find_parent("tasks.jsonl", "competition data")
+def find_task_roots() -> tuple[Path, Path]:
+    """(competition data, task data). They differ when CONFIG["task_dataset"] names another
+    dataset in the competition's layout (tasks.jsonl, snapshots/, graphs/, embeddings/,
+    wheels/), such as jayp2005/berth-swe-tasks; docker shims always come from the competition."""
+    roots = sorted(Path(h).parent for h in glob.glob("/kaggle/input/**/tasks.jsonl", recursive=True))
+    if not roots:
+        raise SystemExit("GDA_FATAL missing input: competition data (tasks.jsonl)")
+    comp = next((r for r in roots if (r / "docker").is_dir()), roots[0])
+    wanted = (CONFIG.get("task_dataset") or "").split("/")[-1]
+    if not wanted:
+        return comp, comp
+    other = [r for r in roots if wanted in str(r)]
+    if not other:
+        raise SystemExit(f"GDA_FATAL task dataset {wanted} is not attached (found {roots})")
+    return comp, other[0]
+
+
+COMP, TASK_DATA = find_task_roots()
 WHEELHOUSE = find_parent("adk_submission-*.whl", "harness wheelhouse")
 EXTRA = find_parent("inline_snapshot-*.whl", "local-eval wheels dataset")
 PYDS = find_parent("cpython-3.13-linux.tgz.bin", "local-eval pythons dataset")
-log(f"inputs: comp={COMP} wheelhouse={WHEELHOUSE} extra={EXTRA} pythons={PYDS}")
+log(f"inputs: comp={COMP} tasks={TASK_DATA} wheelhouse={WHEELHOUSE} extra={EXTRA} pythons={PYDS}")
 log(f"python {sys.version.split()[0]} cpus={os.cpu_count()} mode={MODE}")
 
 # --------------------------------------------------------------------------- harness install
@@ -167,7 +184,8 @@ def norm(name: str) -> str:
 
 
 WHEELS: dict[str, list] = {}
-for wheel in [*(COMP / "wheels").glob("*.whl"), *EXTRA.glob("*.whl"), *PYDS.glob("*.whl")]:
+for wheel in [*(TASK_DATA / "wheels").glob("*.whl"), *(COMP / "wheels").glob("*.whl"),
+              *EXTRA.glob("*.whl"), *PYDS.glob("*.whl")]:
     pkg, ver = wheel.name.split("-")[:2]
     WHEELS.setdefault(norm(pkg), []).append((Version(ver), wheel))
 
@@ -261,7 +279,7 @@ def image_folder(repo: str, tag: str):
             options = [(v, w) for v, w in options if wheel_fits(w, tag)]
             if not options or name == OWN.get(repo) or (name in ONLY_FOR and repo not in ONLY_FOR[name]):
                 continue
-            from_competition = [(v, w) for v, w in options if w.parent == COMP / "wheels"]
+            from_competition = [(v, w) for v, w in options if w.parent == TASK_DATA / "wheels"]
             if name in ("pytest", "pytest_timeout"):
                 chosen[name] = next(w for v, w in options if str(v) in ("8.4.2", "2.1.0"))
             elif from_competition:
@@ -364,7 +382,7 @@ agent_runner.install_test_dependencies = setup_sandbox  # agent sandbox
 
 # --------------------------------------------------------------------------- shared helpers
 
-TASKS = {t.instance_id: t for t in load_tasks(COMP / "tasks.jsonl")}
+TASKS = {t.instance_id: t for t in load_tasks(TASK_DATA / "tasks.jsonl")}
 TASK_IDS = CONFIG.get("task_ids") or sorted(TASKS)
 unknown = [t for t in TASK_IDS if t not in TASKS]
 if unknown:
@@ -383,8 +401,8 @@ def make_config(results_dir: Path, submission_dir: Path, models, evaluation: dic
 
     turns = evaluation.get("max_turns", evaluation.get("max_llm_calls"))
     return EvalConfig(
-        tasks_path=COMP / "tasks.jsonl",
-        snapshots_dir=COMP / "snapshots",
+        tasks_path=TASK_DATA / "tasks.jsonl",
+        snapshots_dir=TASK_DATA / "snapshots",
         results_dir=results_dir,
         submission_dir=submission_dir,
         models=models,
@@ -402,9 +420,9 @@ def make_config(results_dir: Path, submission_dir: Path, models, evaluation: dic
         events_compaction_config=EventsCompactionConfig(
             compaction_interval=15, overlap_size=2, token_threshold=14336, event_retention_size=5
         ),
-        graph_dir=str(COMP / "graphs"),
-        embeddings_dir=str(COMP / "embeddings"),
-        wheels_dir=COMP / "wheels",
+        graph_dir=str(TASK_DATA / "graphs"),
+        embeddings_dir=str(TASK_DATA / "embeddings"),
+        wheels_dir=TASK_DATA / "wheels",
         display_mode="quiet",
     )
 

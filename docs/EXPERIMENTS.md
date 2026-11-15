@@ -473,3 +473,21 @@ half the episodes on a slightly different set of tasks), so the gain cannot be a
 
 Quota left this week: about 0.7 hours.
 
+### Preparation for the first RL rounds (2026-11-15, no quota)
+
+- **Shorter episodes.** `show` prints 50 source lines (was 80) and 6 neighbours per list,
+  `locate` 8 results, thinking budget 512 (was 1,024) in all three locate bundles. In pilot 4
+  the server produced about 160 tokens/s in total for 8 episodes with 25% of its cache in
+  use, so 16 at once is the next thing to try for throughput.
+- **Grep arm aligned.** `locate_shell` has the same caps (6 min, 10 calls, 6 in the prompt),
+  sampling and report format as the graph bundles. It has no call reminder, because that
+  comes from the cg script.
+- **Berth as a task pool.** `jayp2005/berth-swe-tasks` has snapshots (one-commit git
+  repositories), graphs, wheels and a `localization` field per task (files and functions the
+  fix edits): 301 core tasks (281 pass the official grader) and 350 extended (297), from 23
+  repositories. Kernels can take tasks from it with `--task-dataset`. Our sandbox set-up was
+  written for the competition's four repositories, so `gda-berth-controls` (CPU, free) grades
+  the reference and the empty patch on one task from each of 12 repositories first.
+- The TPU probe sat in Kaggle's queue for 16 hours without starting and was pushed again.
+- `v3` (ref 58353446) is still pending 17 hours after submission.
+

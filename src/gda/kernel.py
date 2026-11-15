@@ -104,8 +104,12 @@ def agent_config(
     concurrency: int = 1,
     eval_overrides: dict[str, float] | None = None,
     adapter_kernels: dict[str, str] | None = None,
+    task_dataset: str | None = None,
 ) -> dict[str, Any]:
     """Config for agent mode.
+
+    ``task_dataset`` (``owner/slug``) takes the tasks from another dataset in the
+    competition's layout instead of the competition data, e.g. ``jayp2005/berth-swe-tasks``.
 
     ``concurrency`` above 1 runs several tasks against the model server at once. That is for
     collecting rollouts cheaply; run times then say nothing about the scorer, so pair it with
@@ -136,6 +140,7 @@ def agent_config(
         "concurrency": concurrency,
         "eval_overrides": eval_overrides or {},
         "adapter_kernels": adapter_kernels or {},
+        "task_dataset": task_dataset,
     }
 
 
@@ -213,6 +218,8 @@ def build(
     if any(isinstance(text, dict) and "attached" in text
            for files in (config.get("bundles") or {}).values() for text in files.values()):  # fmt: skip
         metadata["dataset_sources"] = [*DATASETS, ATTACHED_DATASET.format(owner=owner)]
+    if config.get("task_dataset"):
+        metadata["dataset_sources"] = [*metadata["dataset_sources"], config["task_dataset"]]
     if training:
         metadata["dataset_sources"] = [DATASETS[0], KIT_DATASET]
         metadata["model_sources"] = [TRAIN_MODEL_SOURCE.format(model=config["model"])]

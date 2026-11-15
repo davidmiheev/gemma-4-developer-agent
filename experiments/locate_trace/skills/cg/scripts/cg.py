@@ -39,6 +39,7 @@ WORD = re.compile(r"[A-Za-z][a-z0-9]+|[A-Z]+(?![a-z])|[0-9]+")
 IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
 STOP = {"the", "a", "an", "is", "are", "was", "be", "to", "of", "in", "on", "for", "and", "or", "not", "with", "this", "that", "it", "as", "at", "by", "from", "if", "when", "should", "would", "could", "can", "will", "does", "do", "did", "has", "have", "but", "so", "we", "you", "they", "there", "which", "what", "how", "why", "use", "using", "used", "get", "set", "make", "new", "also", "than", "then", "into", "about", "after", "before", "self", "none", "true", "false", "return", "def", "class", "import", "python", "error", "issue", "bug", "fix"}  # fmt: skip
 MAX_FILE_BYTES = 600_000
+SHOW_LINES = 50  # source lines printed by `show`; contexts were 9.5k tokens with 80
 AMBIGUOUS = 3  # a bare method name links to at most this many candidates
 # Ranking weights for `locate`, tuned on the train split with scripts/cg_probe.py.
 RANK = {"name": 5, "path": 4, "query_cap": 3, "named_mul": 1.5, "named_add": 0.0, "smooth": 0.25,
@@ -464,7 +465,7 @@ def neighbours(index: Index, sid: str, table: dict, limit: int) -> list[str]:
 
 
 def cmd_locate(index: Index, args: list[str]) -> int:
-    ranked = index.rank(" ".join(args), 10)
+    ranked = index.rank(" ".join(args), 8)
     if not ranked:
         print("no match; try other words from the issue")
         return 0
@@ -487,12 +488,13 @@ def cmd_show(index: Index, args: list[str]) -> int:
     sym = index.symbols[sid]
     lines = index.text[sid].splitlines()
     print(f"{sym['file']}:{sym.get('start', sym['line'])}-{sym['end']}  {sym['qual']}")
-    for number, line in enumerate(lines[:80], sym.get("start", sym["line"])):
+    for number, line in enumerate(lines[:SHOW_LINES], sym.get("start", sym["line"])):
         print(f"{number:5d}  {line}")
-    if len(lines) > 80:
-        print(f"       ... {len(lines) - 80} more lines; read_file from line {sym['line'] + 80}")
+    if len(lines) > SHOW_LINES:
+        first = sym.get("start", sym["line"]) + SHOW_LINES
+        print(f"       ... {len(lines) - SHOW_LINES} more lines; read_file from line {first}")
     for title, table in (("called or used by", index.inc), ("calls or uses", index.out)):
-        rows = neighbours(index, sid, table, 8)
+        rows = neighbours(index, sid, table, 6)
         if rows:
             print(f"{title}:")
             print("\n".join(rows))

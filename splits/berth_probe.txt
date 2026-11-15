@@ -1,0 +1,13 @@
+# one Berth core task per repository (12 repositories), to test our sandbox set-up on them
+starlette_3720
+arrow_1218
+uvicorn_3025
+markdown-it-py_425
+typer_1788
+structlog_763
+prettytable_468
+tenacity_604
+boltons_440
+marshmallow_2937
+more-itertools_1278
+click_3235
