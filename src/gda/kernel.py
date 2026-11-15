@@ -47,6 +47,9 @@ TRAIN_MODEL = "gemma-4-31b-it-qat-q4_0-unquantized"
 TRAIN_MODEL_SOURCE = "google/gemma-4/Transformers/{model}/2"
 TEXT_SUFFIXES = {".yaml", ".yml", ".md", ".txt", ".py", ".json"}
 MAX_EMBEDDED_BINARY_BYTES = 4 * 1024 * 1024  # small test adapters only
+MAX_EMBEDDED_TEXT_BYTES = 256 * 1024  # a kernel script may be about 1 MB in total
+# Private dataset with large bundle files (cg_vendor.txt from scripts/build_vendor.py).
+ATTACHED_DATASET = "{owner}/gda-cg-vendor"
 
 
 def read_task_ids(path: str | Path | None) -> list[str] | None:
@@ -72,6 +75,11 @@ def load_bundle(submission_dir: str | Path) -> tuple[dict[str, Any], pack.Report
                     "Kaggle dataset (not implemented yet)"
                 )
             files[rel] = {"b64": base64.b64encode(path.read_bytes()).decode("ascii")}
+            continue
+        if path.stat().st_size > MAX_EMBEDDED_TEXT_BYTES:
+            # Too big for a kernel script (packed libraries): the kernel takes it from the
+            # attached dataset ATTACHED_DATASET, which must hold a file of the same name.
+            files[rel] = {"attached": path.name}
             continue
         files[rel] = path.read_text(encoding="utf-8")
     return files, report
@@ -202,6 +210,9 @@ def build(
         metadata["kernel_sources"] = sorted(
             f"{owner}/{ref.split(':')[0]}" for ref in config.get("adapter_kernels", {}).values()
         )
+    if any(isinstance(text, dict) and "attached" in text
+           for files in (config.get("bundles") or {}).values() for text in files.values()):  # fmt: skip
+        metadata["dataset_sources"] = [*DATASETS, ATTACHED_DATASET.format(owner=owner)]
     if training:
         metadata["dataset_sources"] = [DATASETS[0], KIT_DATASET]
         metadata["model_sources"] = [TRAIN_MODEL_SOURCE.format(model=config["model"])]

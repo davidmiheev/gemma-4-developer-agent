@@ -499,7 +499,12 @@ def write_bundles() -> dict[str, Path]:
         shutil.rmtree(folder, ignore_errors=True)
         for rel, text in files.items():
             (folder / rel).parent.mkdir(parents=True, exist_ok=True)
-            if isinstance(text, dict):  # small binary file (test adapter weights)
+            if isinstance(text, dict) and "attached" in text:  # large file from a dataset
+                hits = sorted(glob.glob(f"/kaggle/input/**/{text['attached']}", recursive=True))
+                if not hits:
+                    raise SystemExit(f"GDA_FATAL bundle {name}: {text['attached']} is not attached")
+                shutil.copyfile(hits[0], folder / rel)
+            elif isinstance(text, dict):  # small binary file (test adapter weights)
                 (folder / rel).write_bytes(base64.b64decode(text["b64"]))
             else:
                 (folder / rel).write_text(text, encoding="utf-8")
