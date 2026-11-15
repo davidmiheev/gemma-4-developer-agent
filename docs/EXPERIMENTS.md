@@ -401,3 +401,23 @@ session (TpuV5E8), on TPU quota.
   9.5k prompt tokens at the last step, 736k tokens at a 12k cap, about 4.8 quota hours to
   train once, against 3.3 left. No training this week.
 
+### More tools in `cg` (2026-11-15)
+
+- `run`: runs one test, a script or `-c` code under the profiler in the repository's own
+  interpreter and prints the error with its repository frames and the source functions that
+  executed, in call order (40 lines at most). A run that does not finish is stopped after 20 s
+  and reports where it was.
+- `refs`, `whatis`, `check`: type-aware references, "what is this name" and new problems in
+  edited files, from Jedi 0.19.2, parso and pyflakes 4.1.0. Submissions may only hold
+  .py/.txt/.md/.json/.yaml and the sandbox is offline, so the packages are zipped and
+  base64-encoded into `cg_vendor.txt` (2.1 MiB, `scripts/build_vendor.py`, not in the
+  repository) and unpacked into the temp directory on first use. On a fastapi snapshot a
+  reference search takes about 2 s. The bundle passes the official validator.
+  Kernel scripts cannot carry a file that size, so evaluation kernels take it from the
+  private dataset `gda-cg-vendor`.
+- The script now ends its output with a call-budget reminder from the fourth call.
+- `experiments/locate_trace` = `locate_graph` + `run`, `tests`, `refs`, `whatis`.
+  `gda-locate-pilot3` (same 40 tasks, 3 runs, wall cap 40 min) tests in the real sandbox
+  whether tests and snippets can be run, whether the packed libraries arrive, and whether the
+  reminder makes the model stop.
+
