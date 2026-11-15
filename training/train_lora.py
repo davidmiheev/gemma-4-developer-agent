@@ -64,8 +64,11 @@ class SparseLoss(torch.nn.Module):
         self.head = base.get_output_embeddings()
         self.cap = getattr(base.config.get_text_config(), "final_logit_softcapping", None)
         self.chunk = chunk
-        if getattr(base, "hf_device_map", None) is not None:
-            self.hf_device_map = base.hf_device_map  # tells Trainer not to move the model
+        # Tells Trainer the model is already placed: it must neither move it nor wrap it in
+        # DataParallel. A model that fits one GPU has no map of its own.
+        placed = getattr(base, "hf_device_map", None) or ({"": 0} if torch.cuda.is_available() else None)
+        if placed is not None:
+            self.hf_device_map = placed
 
     def forward(self, input_ids, labels, attention_mask=None, weights=None):
         hidden = self.body(input_ids=input_ids, attention_mask=attention_mask).last_hidden_state
@@ -320,7 +323,7 @@ def main(argv: list[str] | None = None) -> int:
         torch.cuda.empty_cache()  # 4-bit loading leaves freed full-precision buffers cached
         print(json.dumps({"after_load": {
             "max_memory": kwargs["max_memory"],
-            "modules_per_device": dict(Counter(str(d) for d in model.hf_device_map.values())),
+            "modules_per_device": dict(Counter(str(d) for d in (getattr(model, "hf_device_map", None) or {"": 0}).values())),
             "allocated_gib": [round(torch.cuda.memory_allocated(i) / 2**30, 1)
                               for i in range(torch.cuda.device_count())],
             "reserved_gib": [round(torch.cuda.memory_reserved(i) / 2**30, 1)
