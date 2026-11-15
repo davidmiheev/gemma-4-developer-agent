@@ -459,7 +459,7 @@ def neighbours(index: Index, sid: str, table: dict, limit: int) -> list[str]:
 def cmd_locate(index: Index, args: list[str]) -> int:
     ranked = index.rank(" ".join(args), 10)
     if not ranked:
-        print("no match; try other words or grep")
+        print("no match; try other words from the issue")
         return 0
     for _, sid in ranked:
         sym = index.symbols[sid]
@@ -624,18 +624,55 @@ COMMANDS = {"locate": cmd_locate, "show": cmd_show, "callers": cmd_callers, "tes
 
 
 def repo_root() -> str:
-    for path in ("/workspace", os.getcwd()):
-        if os.path.isdir(os.path.join(path, ".git")):
+    """The repository to index. A skill script does not start inside it, so look around."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    seen, candidates = set(), []
+    for path in [os.environ.get("CG_ROOT", ""), *os.environ.get("PYTHONPATH", "").split(os.pathsep),
+                 "/workspace", os.environ.get("PWD", ""), os.getcwd()]:  # fmt: skip
+        path = os.path.abspath(path) if path else ""
+        if path and path not in seen and os.path.isdir(path) and not here.startswith(path + os.sep + "scripts"):
+            seen.add(path)
+            candidates.append(path)
+    for path in candidates:
+        if os.path.exists(os.path.join(path, ".git")):
             return path
-    return os.getcwd()
+
+    def python_files(path: str) -> int:
+        count = 0
+        for folder, dirs, files in os.walk(path):
+            dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
+            count += sum(1 for f in files if f.endswith(".py") and os.path.join(folder, f) != here)
+            if count > 200:
+                break
+        return count
+
+    return max(candidates, key=python_files, default=os.getcwd())
+
+
+def arguments(argv: list[str]) -> list[str]:
+    """Forgiving argument handling: callers pass "locate foo bar" as one string, put the
+    command after other items, or leave it out."""
+    words = []
+    for item in argv:
+        words.extend(item.split() if not words and " " in item and item.split()[0] in COMMANDS else [item])
+    while words and words[0] not in COMMANDS and (words[0].startswith("-") or words[0].endswith("cg.py")):
+        words.pop(0)
+    if words and words[0] not in COMMANDS:
+        words.insert(0, "locate")  # bare words: treat as a search
+    return words
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) < 1 or argv[0] not in COMMANDS or (len(argv) < 2 and argv[0] != "trace"):
+    argv = arguments(argv)
+    if len(argv) < 1 or (len(argv) < 2 and argv[0] != "trace"):
         print(__doc__.split("\n\n")[1])
         return 1
-    root = os.environ.get("CG_ROOT") or repo_root()
-    return COMMANDS[argv[0]](load(root), argv[1:])
+    root = repo_root()
+    index = load(root)
+    if len(index.symbols) < 3:
+        print(f"no Python sources found under {root}; use read_file")
+        return 1
+    return COMMANDS[argv[0]](index, argv[1:])
 
 
 if __name__ == "__main__":

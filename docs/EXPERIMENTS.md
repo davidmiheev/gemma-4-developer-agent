@@ -340,3 +340,33 @@ fastapi 17 of the 40 pilot tasks), so a locator trained on them may learn the re
 bundles, 8 at once. `gda-tpu-probe`: hardware, libraries and JAX Gemma support of a Kaggle TPU
 session (TpuV5E8), on TPU quota.
 
+### Locate pilot 1: `gda-locate-pilot` (2026-11-14) - invalid for the graph script, useful for the episode design
+
+40 train tasks x 3 runs x 2 bundles at 8 at once: 185 episodes in 82 min (2.75 quota hours).
+
+| Bundle | Episodes | Named a changed function | Right file only | No report | Mean reward |
+| --- | --- | --- | --- | --- | --- |
+| `locate_graph` | 93 | 14 | 11 | 65 | 0.144 |
+| `locate_shell` | 92 | 16 | 9 | 66 | 0.161 |
+
+- **70% of episodes ended without a report.** The median run hit the 3-minute cap (9 model
+  calls at about 18 s each), and 22 + 20 runs hit the 8-call cap, where the harness stops the
+  run without a final turn. Fix: 6 calls in the prompt, harness caps at 10 calls and 6 minutes,
+  thinking budget 1,024.
+- **`cg` never looked at the repository.** A skill script does not start in `/workspace`, and
+  `/workspace/.git` is not a directory there, so the script indexed its own folder
+  (`scripts/cg.py:402 def load`). Fix: look through `PYTHONPATH`, `/workspace` and the working
+  directory and take the one with a `.git` entry or the most Python files.
+- **`positional_args` does not reach the script.** 169 of 279 `run_skill_script` calls used it
+  (the tool declares it) and got the usage text; calls with `args` passed the arguments.
+  The model also spent 26 calls on `load_skill` / `list_skills`, which the harness's own skill
+  text tells it to do. Fix: the full cg usage is in the system prompt, which says to pass
+  `args` and not to load the skill; the script also accepts one string, a leading `--`, and
+  bare words.
+- With `cg` broken the graph arm fell back to the built-in tools (`search_similar_code` 70
+  calls, `get_code_neighbors` 25) and `read_file` (372), and scored about the same as grep.
+  So the built-in graph tools do get called when there is no shell.
+- Reward spread (what RL needs): 14 of 40 tasks in the graph arm, 12 in the shell arm.
+
+`gda-locate-pilot2`: the graph arm again with these fixes, same tasks, 3 runs.
+
