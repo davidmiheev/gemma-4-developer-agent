@@ -83,3 +83,30 @@ def test_cg_run_lists_executed_functions(tmp_path):
     assert "ZeroDivisionError" in done.stdout
     assert "pkg/__init__.py:5  inner" in done.stdout
     assert done.stdout.index("outer") < done.stdout.rindex("inner")
+
+
+def test_cg_check_reports_only_new_problems(tmp_path):
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    script = Path(__file__).resolve().parents[1] / "tools" / "cg.py"
+    (tmp_path / "m.py").write_text("import os\n\n\ndef f(x):\n    return x\n")
+    git = ["git", "-c", "user.email=a@b", "-c", "user.name=a", "-c", "commit.gpgsign=false"]
+    subprocess.run([*git, "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run([*git, "add", "."], cwd=tmp_path, check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "x"], cwd=tmp_path, check=True)
+    env = {**os.environ, "CG_ROOT": str(tmp_path), "CG_CALLS": "0"}
+
+    def check():
+        return subprocess.run([sys.executable, str(script), "check"], cwd=tmp_path, env=env,
+                              capture_output=True, text=True, check=False).stdout  # fmt: skip
+
+    assert "no edited Python files" in check()
+    (tmp_path / "m.py").write_text("import os\n\n\ndef f(x):\n    return x + y\n")
+    out = check()
+    if (script.parent / "cg_vendor.txt").exists():  # bundle built: undefined name is caught
+        assert "m.py:5  undefined name 'y'" in out and "os" not in out
+    (tmp_path / "m.py").write_text("def f(x:\n    return x\n")
+    assert "syntax error" in check()

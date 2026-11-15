@@ -26,3 +26,5 @@ kaggle.json
 .ipynb_checkpoints/
 !submissions/lora_check/adapters/identity/adapter_model.safetensors
 !experiments/budget_fit_lora/adapters/kit_sft/adapter_model.safetensors
+experiments/*/skills/cg/scripts/cg_vendor.txt
+tools/cg_vendor.txt

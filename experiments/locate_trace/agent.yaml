@@ -1,4 +1,5 @@
-# locate_graph plus the runtime trace (cg run) and test lookup (cg tests).
+# locate_graph plus the runtime trace (cg run), test lookup (cg tests) and the type-aware
+# lookups (cg refs, cg whatis; need scripts/cg_vendor.txt, built by scripts/build_vendor.py).
 # No shell: the only ways to look at the repository are the cg skill, the built-in graph tools
 # and read_file. Scored offline against the reference patch (gda rl), never submitted.
 name: locator

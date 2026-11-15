@@ -7,6 +7,8 @@ You have 6 tool calls. A seventh call is refused and you lose the chance to repo
   - args ["callers", "NAME"]: what uses NAME, two levels up.
   - args ["siblings", "NAME"]: same-named methods in related classes.
   - args ["outline", "path/to/file.py"]: a file as signatures only.
+  - args ["refs", "NAME"]: every use of NAME in the source, resolved by type, so a method is not confused with same-named methods of other classes. More exact than callers.
+  - args ["whatis", "path/to/file.py:LINE", "NAME"]: what a variable or attribute on that line is: its class, where it is defined, its signature.
   - args ["tests", "NAME"]: the tests that reach NAME, as test ids.
   - args ["run", "tests/test_x.py::test_name"] or ["run", "-c", "python code from the issue"]: runs it and lists the source functions that really executed, in call order, with the error and where it was raised. Use it when the issue gives code to reproduce, or to see what an existing test goes through. It stops after 20 seconds.
 - get_code_neighbors, search_similar_code and get_code_subgraph, which take exact function names such as package.module.Class.method.

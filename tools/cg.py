@@ -8,6 +8,9 @@
     cg.py siblings SYMBOL      same-named methods in related classes, look-alike functions
     cg.py outline FILE         a file as signatures only
     cg.py trace TEXT           functions named in a pasted traceback, in call order
+    cg.py refs SYMBOL          type-aware uses of a symbol (needs the bundled Jedi)
+    cg.py whatis FILE:LINE NAME   what a name on that line is: type, definition, signature
+    cg.py check [FILE...]      new problems in edited files: syntax, undefined names
     cg.py run TEST_OR_CODE     run one test (path::name), a script, or -c "code" and list
                                the source functions that really executed, plus the error
 
@@ -34,8 +37,7 @@ SKIP_DIRS = {"node_modules", "site-packages", "build", "dist", "venv", "env", "_
              "docs_src", ".git", ".tox", ".venv"}  # fmt: skip
 WORD = re.compile(r"[A-Za-z][a-z0-9]+|[A-Z]+(?![a-z])|[0-9]+")
 IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
-STOP = set(
-    ["the", "a", "an", "is", "are", "was", "be", "to", "of", "in", "on", "for", "and", "or", "not", "with", "this", "that", "it", "as", "at", "by", "from", "if", "when", "should", "would", "could", "can", "will", "does", "do", "did", "has", "have", "but", "so", "we", "you", "they", "there", "which", "what", "how", "why", "use", "using", "used", "get", "set", "make", "new", "also", "than", "then", "into", "about", "after", "before", "self", "none", "true", "false", "return", "def", "class", "import", "python", "error", "issue", "bug", "fix"])  # fmt: skip
+STOP = {"the", "a", "an", "is", "are", "was", "be", "to", "of", "in", "on", "for", "and", "or", "not", "with", "this", "that", "it", "as", "at", "by", "from", "if", "when", "should", "would", "could", "can", "will", "does", "do", "did", "has", "have", "but", "so", "we", "you", "they", "there", "which", "what", "how", "why", "use", "using", "used", "get", "set", "make", "new", "also", "than", "then", "into", "about", "after", "before", "self", "none", "true", "false", "return", "def", "class", "import", "python", "error", "issue", "bug", "fix"}  # fmt: skip
 MAX_FILE_BYTES = 600_000
 AMBIGUOUS = 3  # a bare method name links to at most this many candidates
 # Ranking weights for `locate`, tuned on the train split with scripts/cg_probe.py.
@@ -618,6 +620,222 @@ def cmd_trace(index: Index, args: list[str]) -> int:
     return 0
 
 
+# ---- type-aware lookups (bundled Jedi and pyflakes) -------------------------------------
+def vendor() -> bool:
+    """Make the bundled packages importable; False if the bundle did not travel with us."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    for path in (os.path.join(here, "cg_vendor.txt"), os.path.join(here, "..", "assets", "cg_vendor.txt")):
+        if not os.path.isfile(path):
+            continue
+        info = os.stat(path)
+        target = os.path.join(tempfile.gettempdir(), f"cg_vendor_{info.st_size}")
+        if not os.path.isdir(os.path.join(target, "jedi")):
+            import base64
+            import io
+            import zipfile
+
+            try:
+                with open(path, encoding="ascii") as handle:
+                    blob = base64.b64decode(handle.read())
+                scratch = f"{target}.{os.getpid()}"
+                with zipfile.ZipFile(io.BytesIO(blob)) as archive:
+                    archive.extractall(scratch)
+                os.replace(scratch, target)
+            except (OSError, ValueError, zipfile.BadZipFile):
+                if not os.path.isdir(os.path.join(target, "jedi")):
+                    continue
+        if target not in sys.path:
+            sys.path.insert(0, target)
+        return True
+    return False
+
+
+def name_column(line_text: str, name: str) -> int | None:
+    match = re.search(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])", line_text)
+    return match.start() if match else None
+
+
+def jedi_script(root: str, rel: str):
+    import jedi
+
+    path = os.path.join(root, rel)
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        source = handle.read()
+    return jedi.Script(source, path=path, project=jedi.Project(root)), source.splitlines()
+
+
+def cmd_refs(index: Index, args: list[str], root: str = "") -> int:
+    sid = pick(index, args[0])
+    if not sid:
+        return 0
+    if not vendor():
+        print("(type-aware lookup is unavailable here; name-based callers instead)")
+        return cmd_callers(index, args)
+    root = root or repo_root()
+    sym = index.symbols[sid]
+    name = sym["qual"].split(".")[-1]
+    try:
+        script, lines = jedi_script(root, sym["file"])
+        column = name_column(lines[sym["line"] - 1], name)
+        found = script.get_references(sym["line"], column or 0, scope="project") if column is not None else []
+    except Exception as exc:  # noqa: BLE001 - never worse than the name-based answer
+        print(f"(type-aware lookup failed: {type(exc).__name__}; name-based callers instead)")
+        return cmd_callers(index, args)
+    rows, tests = [], Counter()
+    for ref in found:
+        if ref.is_definition() or not ref.module_path:
+            continue
+        rel = os.path.relpath(str(ref.module_path), root).replace("\\", "/")
+        if rel.startswith(".."):
+            continue
+        if is_test_path(rel):
+            tests[rel] += 1
+            continue
+        inside = index.find(f"{rel}:{ref.line}")
+        where = index.symbols[inside[0]]["qual"] if inside else "(module level)"
+        rows.append((rel, ref.line, where, (ref.get_line_code() or "").strip()[:90]))
+    print(f"{sym['qual']} ({sym['file']}:{sym['line']}) has {len(rows)} references in the source"
+          + (f" and {sum(tests.values())} times in {len(tests)} test files" if tests else ""))  # fmt: skip
+    grouped: dict[tuple[str, str], list] = {}
+    for rel, line, where, text in rows:
+        if text.startswith(("from ", "import ")):
+            continue  # an import is not a use
+        grouped.setdefault((rel, where), []).append((line, text))
+    for (rel, where), hits in list(grouped.items())[:15]:
+        more = f"  (+{len(hits) - 1} more in this function)" if len(hits) > 1 else ""
+        print(f"  {rel}:{hits[0][0]}  in {where}:  {hits[0][1]}{more}")
+    if len(grouped) > 15:
+        print(f"  ... {len(grouped) - 15} more functions")
+    if tests:
+        print("  tests: " + ", ".join(f for f, _ in tests.most_common(3)))
+    return 0
+
+
+def cmd_whatis(index: Index, args: list[str], root: str = "") -> int:
+    match = re.match(r"(.+\.py):(\d+)$", args[0].strip())
+    if not match or len(args) < 2:
+        print('usage: cg.py whatis path/to/file.py:LINE NAME   (NAME is a name on that line, e.g. "field" or "self.send")')
+        return 0
+    if not vendor():
+        print("(type lookup is unavailable here; use: cg.py show NAME)")
+        return 0
+    root = root or repo_root()
+    rel, line, name = match.group(1).lstrip("./"), int(match.group(2)), args[1].strip("`'\"()")
+    try:
+        script, lines = jedi_script(root, rel)
+        if not 1 <= line <= len(lines):
+            print(f"{rel} has {len(lines)} lines")
+            return 0
+        last = name.split(".")[-1]
+        start = name_column(lines[line - 1], name) if "." not in name else lines[line - 1].find(name)
+        if start is None or start < 0:
+            print(f"{name!r} is not on line {line} of {rel}: {lines[line - 1].strip()[:100]}")
+            return 0
+        column = start + len(name) - len(last)
+        kinds = script.infer(line, column)
+        places = script.goto(line, column, follow_imports=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"(type lookup failed: {type(exc).__name__}: {str(exc)[:100]})")
+        return 0
+    if not kinds and not places:
+        print(f"{name}: could not be resolved statically")
+        return 0
+
+    def place(item) -> str:
+        if not item.module_path:
+            return "built-in"
+        path = os.path.relpath(str(item.module_path), root).replace("\\", "/")
+        return (f"{path}:{item.line}" if not path.startswith("..")
+                else f"{item.module_name} (installed package), line {item.line}")  # fmt: skip
+
+    for item in places[:2]:
+        text = f"{name} is defined at {place(item)} as {item.type} {item.full_name or item.name}"
+        try:
+            signatures = item.get_signatures()
+        except Exception:  # noqa: BLE001
+            signatures = []
+        if signatures and item.type in ("function", "class"):
+            text += f"\n  signature: {signatures[0].to_string()[:200]}"
+        doc = (item.docstring(raw=True) or "").strip().split("\n")[0][:120]
+        print(text + (f"\n  doc: {doc}" if doc else ""))
+    types = [f"{k.full_name or k.name} ({place(k)})" for k in kinds[:3] if k.type in ("instance", "class")]
+    if types:
+        print("  type: " + "; ".join(types))
+    return 0
+
+
+def changed_files(root: str) -> list[str]:
+    try:
+        done = subprocess.run(["git", "status", "--porcelain"], cwd=root, capture_output=True,
+                              text=True, timeout=10, check=False)  # fmt: skip
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return [line[3:].strip().split(" -> ")[-1] for line in done.stdout.splitlines()
+            if line[3:].strip().endswith(".py")]  # fmt: skip
+
+
+def flakes(source: str, name: str) -> list[tuple[int, str]]:
+    """(line, message) for syntax errors and pyflakes findings that are real defects."""
+    try:
+        tree = ast.parse(source, name)
+    except SyntaxError as exc:
+        return [(exc.lineno or 0, f"syntax error: {exc.msg}")]
+    from pyflakes import checker, messages
+
+    serious = (messages.UndefinedName, messages.UndefinedLocal, messages.UndefinedExport,
+               messages.DuplicateArgument, messages.ReturnOutsideFunction,
+               messages.UnusedVariable, messages.RedefinedWhileUnused, messages.UnusedImport)  # fmt: skip
+    return sorted((m.lineno, m.message % m.message_args) for m in checker.Checker(tree, name).messages
+                  if isinstance(m, serious))  # fmt: skip
+
+
+def cmd_check(index: Index, args: list[str], root: str = "") -> int:
+    root = root or repo_root()
+    files = [a.lstrip("./") for a in args] or changed_files(root)
+    if not files:
+        print("no edited Python files (git status is clean); name a file: cg.py check path/to/file.py")
+        return 0
+    have_flakes = vendor()
+    total = 0
+    for rel in files[:8]:
+        path = os.path.join(root, rel)
+        try:
+            with open(path, encoding="utf-8", errors="replace") as handle:
+                now = handle.read()
+        except OSError:
+            print(f"{rel}: not found")
+            continue
+        try:
+            before = subprocess.run(["git", "show", f"HEAD:{rel}"], cwd=root, capture_output=True,
+                                    text=True, timeout=10, check=False)  # fmt: skip
+            old = before.stdout if before.returncode == 0 else ""
+        except (OSError, subprocess.TimeoutExpired):
+            old = ""
+        if have_flakes:
+            known = Counter(message for _, message in flakes(old, rel)) if old else Counter()
+            fresh = []
+            for line, message in flakes(now, rel):
+                if known[message] > 0:
+                    known[message] -= 1  # was already there before the edit
+                else:
+                    fresh.append((line, message))
+        else:
+            try:
+                ast.parse(now, rel)
+                fresh = []
+            except SyntaxError as exc:
+                fresh = [(exc.lineno or 0, f"syntax error: {exc.msg}")]
+        total += len(fresh)
+        for line, message in fresh[:6]:
+            print(f"{rel}:{line}  {message}")
+        if len(fresh) > 6:
+            print(f"{rel}: ... {len(fresh) - 6} more")
+    if not total:
+        print(f"no new problems in {', '.join(files[:8])}"
+              + ("" if have_flakes else " (syntax only: the checker bundle is missing)"))  # fmt: skip
+    return 0
+
+
 # ---- run: what really executes ------------------------------------------------------------
 # The child process below runs the test or code under a profiler and writes what it saw as
 # JSON. It is a string because it must run with the repository's interpreter and imports.
@@ -820,7 +1038,8 @@ def _by_name_all(self: Index, name: str) -> list[str]:
 Index.by_name_all = _by_name_all  # works on a cached index too
 
 COMMANDS = {"locate": cmd_locate, "show": cmd_show, "callers": cmd_callers, "tests": cmd_tests,
-            "siblings": cmd_siblings, "outline": cmd_outline, "trace": cmd_trace, "run": cmd_run}  # fmt: skip
+            "siblings": cmd_siblings, "outline": cmd_outline, "trace": cmd_trace, "run": cmd_run,
+            "refs": cmd_refs, "whatis": cmd_whatis, "check": cmd_check}  # fmt: skip
 
 
 def repo_root() -> str:
@@ -905,15 +1124,19 @@ def main(argv: list[str]) -> int:
 
 def dispatch(argv: list[str], root: str) -> int:
     argv = arguments(argv)
-    if len(argv) < 1 or (len(argv) < 2 and argv[0] != "trace"):
+    if len(argv) < 1 or (len(argv) < 2 and argv[0] not in ("trace", "check")):
         print(__doc__.split("\n\n")[1])
         return 1
     if argv[0] == "run":  # needs no index
         return cmd_run(Index(), argv[1:], root)
+    if argv[0] == "check":
+        return cmd_check(Index(), argv[1:], root)
     index = load(root)
     if len(index.symbols) < 3:
         print(f"no Python sources found under {root}; use read_file")
         return 1
+    if argv[0] in ("refs", "whatis"):
+        return COMMANDS[argv[0]](index, argv[1:], root)
     return COMMANDS[argv[0]](index, argv[1:])
 
 
