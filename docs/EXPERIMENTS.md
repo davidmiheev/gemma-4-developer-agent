@@ -443,3 +443,33 @@ Kernel changes: no reply for 8 minutes now stops the run (`GDA_STALL`), and the 
 server log plus its error lines are saved as `vllm_tail.log`. `gda-locate-pilot4` repeats the
 run (2 runs per task, wall cap 28 min) to see whether the stall comes back.
 
+### Locate pilot 4: `gda-locate-pilot4` (2026-11-15) - no stall; the trace tool is used
+
+`locate_trace`, 34 episodes on 34 tasks (one run each), 34 min wall, 1.1 quota hours. The
+server answered throughout (400 replies), so the stall of pilot 3 did not repeat; its cause
+stays unknown and the watchdog stays in.
+
+| | Pilot 2 (`locate_graph`) | Pilot 4 (`locate_trace`) |
+| --- | --- | --- |
+| Episodes | 65 | 34 |
+| Named a changed function (main or other place) | 31 (48%) | 25 (74%) |
+| Right file only | 14 | 4 |
+| Wrong place | 7 | 3 |
+| No report | 13 (20%) | 2 (6%) |
+| Stopped by itself | 6 (9%) | 9 (26%) |
+| Mean reward | 0.397 | 0.599 |
+
+The two runs differ in three things at once (new tools, the call reminder, and pilot 4 has
+half the episodes on a slightly different set of tasks), so the gain cannot be assigned to one.
+
+- `run` was called 37 times, always with `-c` code, never with a test id; one call failed on
+  an import. The model prints values to check behaviour, and the script threw the printed
+  text away; it now shows the last 12 printed lines.
+- `refs` 6 calls, `whatis` and `tests` 0. `show` 103 (24 with a name that does not exist),
+  `locate` 50, of which 8 were rejected by the harness for malformed arguments.
+- The reminder helps but is not obeyed strictly: of 22 episodes told to write the report,
+  6 made no further call, 10 made one, 6 made two or more. 17 of 34 still ran into the
+  6-minute cap: an episode takes 326 s on average, about 40 s of GPU time at 8 at once.
+
+Quota left this week: about 0.7 hours.
+

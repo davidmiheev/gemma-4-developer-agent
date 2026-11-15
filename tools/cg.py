@@ -916,6 +916,9 @@ def on_alarm(signum, frame):
 
 def finish(code):
     sys.setprofile(None)
+    printed = state.pop("printed", None)
+    if printed is not None:
+        state["output"] = printed.getvalue()[-1500:]
     state["calls"] = [[k[0], k[1], k[2], v[0], v[1], v[2]] for k, v in calls.items()]
     with open(out, "w") as handle:
         json.dump(state, handle)
@@ -953,7 +956,10 @@ try:
                            plugins=[Watch()])
         state["exit"] = int(code)
     else:
-        sys.stdout = sys.stderr = sink
+        import io
+        printed = io.StringIO()
+        sys.stdout = sys.stderr = printed
+        state["printed"] = printed
         sys.argv = [target]
         try:
             if mode == "code":
@@ -1017,6 +1023,12 @@ def cmd_run(index: Index, args: list[str], root: str = "") -> int:
                 print(f"  {rel}:{line}  {name}" + (f"    {text}" if text else ""))
     elif not tests:
         print("result: finished without an error")
+    output = (state.get("output") or "").strip()
+    if output:
+        lines = output.splitlines()
+        print("printed:" + ("" if len(lines) <= 12 else f" (last 12 of {len(lines)} lines)"))
+        for line in lines[-12:]:
+            print("  " + line[:200])
     calls = sorted(state.get("calls") or [], key=lambda c: c[3])
     if not calls:
         print("no function of the repository's source was executed")
