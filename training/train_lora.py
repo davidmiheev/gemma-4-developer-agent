@@ -38,7 +38,9 @@ class Sequences(torch.utils.data.Dataset):
         if self.vocab_size:
             ids = [i % self.vocab_size for i in ids]
             labels = [x if x == data_mod.IGNORE else x % self.vocab_size for x in labels]
-        return {"input_ids": ids, "labels": labels, "weight": float(item.get("weight", 1.0))}
+        # Trainer drops every key that is not an argument of the model's forward() before
+        # the batch is built: the key must be "weights", as in SparseLoss.forward.
+        return {"input_ids": ids, "labels": labels, "weights": float(item.get("weight", 1.0))}
 
 
 class SparseLoss(torch.nn.Module):
@@ -123,7 +125,7 @@ def collate(batch: list[dict], pad_id: int = 0) -> dict[str, torch.Tensor]:
         ids[row, :n] = torch.tensor(b["input_ids"])
         labels[row, :n] = torch.tensor(b["labels"])
         mask[row, :n] = 1
-    weights = torch.tensor([float(b.get("weight", 1.0)) for b in batch])
+    weights = torch.tensor([float(b.get("weights", 1.0)) for b in batch])
     return {"input_ids": ids, "labels": labels, "attention_mask": mask, "weights": weights}
 
 

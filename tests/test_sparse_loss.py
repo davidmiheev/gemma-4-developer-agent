@@ -78,3 +78,16 @@ def test_global_weights_keep_the_size_of_the_difference():
     near_tie, clear = abs(runs[0]["weight"]), abs(runs[3]["weight"])
     assert near_tie < 0.05 and clear > 1.0
     assert runs[2]["weight"] == -runs[3]["weight"]
+
+
+def test_dataset_items_survive_the_trainer_column_filter():
+    """Trainer keeps only keys that forward() accepts; a dropped weight means plain imitation
+    (this is what made the first two RL runs lower the loss on bad runs too)."""
+    import inspect
+
+    import train_lora
+
+    item = train_lora.Sequences([{"input_ids": [1, 2], "labels": [1, 2], "weight": -0.5}])[0]
+    accepted = set(inspect.signature(train_lora.SparseLoss.forward).parameters)
+    assert set(item) <= accepted
+    assert train_lora.collate([item])["weights"].tolist() == [-0.5]
