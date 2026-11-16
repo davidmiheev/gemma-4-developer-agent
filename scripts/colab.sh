@@ -29,7 +29,9 @@ put) timeout 900 "$COLAB" upload -s "$2" "$3" "$4" 2>&1 | quiet | tail -1 ;;
 start)
   timeout 120 "$COLAB" upload -s "$2" "$3" /content/job.sh 2>&1 | quiet | tail -1
   cat > "$WORK/$2.cell.py" <<'EOF'
-import subprocess
+import os, subprocess
+if os.path.exists("/content/job.exit"):
+    os.remove("/content/job.exit")
 with open("/content/job.log", "w") as log:
     code = subprocess.run(["bash", "/content/job.sh"], stdout=log, stderr=subprocess.STDOUT,
                           stdin=subprocess.DEVNULL).returncode
