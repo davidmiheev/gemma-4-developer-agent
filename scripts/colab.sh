@@ -7,6 +7,7 @@
 #   scripts/colab.sh start NAME JOB.sh    run a shell script on the runtime as one long cell
 #   scripts/colab.sh get NAME REMOTE [N]  print the last N lines (default 20) of a remote file
 #   scripts/colab.sh fetch NAME REMOTE LOCAL
+#   scripts/colab.sh watch NAME REMOTE_OUT LOCAL_DIR [MIN]  keep a local copy of the saved adapter
 #   scripts/colab.sh list                 runtimes that exist on the server, and the balance
 #   scripts/colab.sh down NAME            stop the runtime, then stop anything left on the server
 set -u
@@ -22,7 +23,7 @@ up)
     echo "a 'colab new' request is still pending; not sending a second one"; exit 1
   fi
   # A request that is killed locally can still be granted later: never retry blindly.
-  nohup timeout 1500 "$COLAB" new --gpu "$3" --session "$2" > "$WORK/$2.new.log" 2>&1 &
+  COLAB_CLI_REQUEST_TIMEOUT=900 nohup timeout 1500 "$COLAB" new --gpu "$3" --session "$2" > "$WORK/$2.new.log" 2>&1 &
   echo "requested; poll with: scripts/colab.sh list"
   ;;
 put) timeout 900 "$COLAB" upload -s "$2" "$3" "$4" 2>&1 | quiet | tail -1 ;;
@@ -51,6 +52,18 @@ get)
   tr '\r' '\n' < "$out" 2> /dev/null | tail -n "${4:-20}"
   ;;
 fetch) timeout 1800 "$COLAB" download -s "$2" "$3" "$4" 2>&1 | quiet | tail -1 ;;
+watch)
+  # scripts/colab.sh watch NAME REMOTE_OUT LOCAL_DIR [MINUTES]: copy the latest saved adapter
+  # and the logs here every few minutes, so a lost runtime loses little.
+  mkdir -p "$4"
+  while pgrep -f "colab exec -s $2" > /dev/null; do
+    for f in adapter/adapter_model.safetensors adapter/adapter_config.json training_summary.json bench.json; do
+      mkdir -p "$4/$(dirname $f)"
+      timeout 900 "$COLAB" download -s "$2" "$3/$f" "$4/$f.part" > /dev/null 2>&1 && mv "$4/$f.part" "$4/$f"
+    done
+    sleep $(( ${5:-15} * 60 ))
+  done
+  ;;
 list)
   "$COLAB" sessions 2>&1 | quiet
   "$COLAB" usage 2>&1 | quiet

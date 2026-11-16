@@ -312,6 +312,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--reweight", choices=["global"],
                     help="recompute weights from the records' rewards: (reward - mean of the "
                     "run's group) / spread over all groups, so near-ties count for little")  # fmt: skip
+    ap.add_argument("--init-adapter", help="continue from this saved adapter folder (after a "
+                    "lost runtime); rank and targets come from the adapter")  # fmt: skip
     ap.add_argument("--negative-scale", type=float, default=1.0,
                     help="multiply negative weights by this; below 1 the update leans towards "
                     "imitating good runs, which keeps the loss on good runs from rising too")  # fmt: skip
@@ -386,11 +388,16 @@ def main(argv: list[str] | None = None) -> int:
     # The vision and audio towers have layers with the same names that LoRA cannot wrap and
     # that the agent never uses: match the text model only.
     targets = args.targets if args.smoke else rf".*language_model\..*\.({'|'.join(args.targets)})"
-    model = get_peft_model(
-        model,
-        LoraConfig(r=args.rank, lora_alpha=alpha, lora_dropout=0.0, bias="none",
-                   target_modules=targets, task_type="CAUSAL_LM"),
-    )  # fmt: skip
+    if args.init_adapter:
+        from peft import PeftModel
+
+        model = PeftModel.from_pretrained(model, args.init_adapter, is_trainable=True)
+    else:
+        model = get_peft_model(
+            model,
+            LoraConfig(r=args.rank, lora_alpha=alpha, lora_dropout=0.0, bias="none",
+                       target_modules=targets, task_type="CAUSAL_LM"),
+        )  # fmt: skip
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
     info.update(rank=args.rank, alpha=alpha, scale=alpha / args.rank, targets=args.targets,
                 trainable_parameters=trainable, pack=args.pack, max_tokens=args.max_tokens)  # fmt: skip
