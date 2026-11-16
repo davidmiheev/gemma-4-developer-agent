@@ -518,3 +518,33 @@ Quota left this week: about 0.7 hours.
   and must show bad-run loss rising before its adapter is evaluated.
 - GPU quota for the week is used up (reset 2026-11-21 00:00 UTC).
 
+
+### 2026-11-16: RL on Colab - a bug that made every RL run imitation, and the first real updates
+
+- **Bug.** `Trainer` drops every per-example key that `forward()` does not accept before the
+  batch is built. Ours was called `weight`, `SparseLoss.forward` takes `weights`, so every
+  run was trained with weight 1. The RL smoke test of 2026-11-15 and the first L4 run today
+  were therefore plain imitation, which is why the loss fell on good and bad runs alike.
+  Fixed (the key is now `weights`) with a regression test.
+- **Data changes.** Steps on which all runs of a task did the same are context only (8 of 406
+  steps in pilot 2: runs part ways almost at once). Weights are the reward gap over the
+  spread of all tasks (`--reweight global`), so 0.08 against 0.10 no longer counts like 0.0
+  against 0.9; runs with |weight| < 0.1 are dropped (30 of 34 kept).
+- **Small-model runs** (E4B, full precision, L4, 20 training and 10 held-out runs of pilot 2,
+  10,240-token cap, 24 updates, lr 1e-4, 23 min each). Plain loss on the clearest runs:
+
+  | Run | good, train | bad, train | good, held-out | bad, held-out |
+  |---|---|---|---|---|
+  | weights dropped (the bug) | 0.661 -> 0.560 | 0.618 -> 0.500 | 0.577 -> 0.462 | 0.736 -> 0.596 |
+  | weights applied | 0.661 -> 0.675 | 0.618 -> 0.660 | 0.577 -> 0.604 | 0.736 -> 0.773 |
+  | negative weights x 0.3 | 0.631 -> 0.569 | 0.571 -> 0.551 | 0.577 -> 0.528 | 0.736 -> 0.675 |
+
+  (The third row picks the six clearest runs per sign, the first two the first six.)
+  With full negative weights everything becomes less likely, bad runs more so (+0.042 against
+  +0.015 on training tasks). At 0.3 everything becomes more likely, good runs more so (-0.062
+  against -0.020). On held-out tasks neither run separates good from bad: 20 runs are too few
+  to generalise. The setting where good falls and bad rises lies between 0.3 and 1.
+- **Speeds.** E4B on the L4: 665 / 507 / 437 tokens/s at 4k / 8k / 12k tokens; 31B on the G4:
+  486 / 314 tokens/s at 8k / 16k (docs/COLAB.md).
+- **Lost runs.** Two L4 runs and one G4 start were lost to Colab reclaiming runtimes
+  (docs/COLAB.md, rule 2); about 4 units in all.

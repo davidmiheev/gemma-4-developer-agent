@@ -26,7 +26,7 @@ scripts/colab.sh down gda-g4                  # always; then check the balance i
 | Runtime | Memory | Cost | Notes |
 |---|---|---|---|
 | L4 | 24 GB GPU, 52 GB RAM, 113 GB disk, 12 CPUs | 1.94 units/h (measured) | granted within a few minutes |
-| G4 (RTX PRO 6000) | 96 GB GPU | about 10 units/h (not yet measured) | can take several minutes to be granted |
+| G4 (RTX PRO 6000 Blackwell) | 96 GB GPU, 176 GB RAM, 113 GB disk | 10.05 units/h (measured) | can take many minutes and several requests |
 | A100 | 40 GB GPU | | never granted on 2026-11-16 (four requests, 9 minutes) |
 
 The balance was 76.95 units on 2026-11-16. The machines run Python 3.13 with torch 2.14,
@@ -39,16 +39,23 @@ transformers 5.22 and peft 0.21 preinstalled, and have open internet.
    unnoticed for about half an hour. `scripts/colab.sh up` refuses to send a second request
    while one is pending, and `down` stops every runtime the server knows about, including
    ones the local tool has no name for.
-2. **A runtime with an idle kernel is reclaimed after about 15 minutes**, together with all
-   its files. A job started as a background process (`nohup ... &`, a thread) does not count
-   as activity: the first small-model run was lost this way. `scripts/colab.sh start` runs
-   the job as one long notebook cell, which keeps the kernel busy until the job ends.
+2. **A runtime lives only while something here stays connected to it and its kernel is
+   busy.** Two runs were lost before this was clear:
+   - a job started as a background process (`nohup ... &`, a thread) leaves the kernel idle,
+     and the runtime was reclaimed about 15 minutes later;
+   - when this session's worker restarted, the local `colab exec` processes died and both
+     runtimes (an L4 and a G4, 9 minutes into its job) were released within minutes.
+   `scripts/colab.sh start` runs the job as one long notebook cell and keeps the local
+   command attached. Nothing protects against a worker restart, so plan for losing the
+   runtime: `--save-every` in training, `scripts/colab.sh watch` to copy the saved adapter
+   here every few minutes, and `--init-adapter` to continue on a new runtime.
 3. **While that cell runs, nothing else can be executed** (one kernel, one cell at a time).
    Read progress through files instead: `get` and `fetch` use the file interface, which
    works while the kernel is busy. So a job must write everything worth seeing to files.
-4. **The connection of `colab exec` drops often** ("Connection was lost"). The cell keeps
-   running on the runtime; only the local command dies. Never conclude from a lost connection
-   that the job stopped, and never start the job a second time without reading its log.
+4. **Requests for a runtime fail in several ways.** A G4 took under 2 minutes once, and
+   another time failed twice (a read timeout after 2 minutes, "Bad Gateway" after 15) before
+   the third request was granted in 7 minutes. `up` waits up to 25 minutes
+   (`COLAB_CLI_REQUEST_TIMEOUT`); after a failure check `list` before sending another.
 5. **No credentials on the runtime.** Kaggle and Hugging Face tokens stay on this machine.
    Consequences:
    - Gemma 4 checkpoints are not gated: `hf download google/gemma-4-31B-it-qat-q4_0-unquantized`
@@ -74,3 +81,10 @@ code). If commands start failing with 401, sign in again the same way.
 gradient checkpointing: 665 tokens/s at 4,096 tokens, 507 at 8,192, 437 at 12,288; 16,384
 does not fit. Without checkpointing not even 4,096 tokens fit. Passing `--attn sdpa` fails
 (the audio tower does not support it); the default is fine.
+
+## Memory and speed on the G4 (31B, full precision)
+
+`gemma-4-31B-it-qat-q4_0-unquantized` takes 58.3 GB. One training step with gradient
+checkpointing: 486 tokens/s at 8,192 tokens (peak 69 GiB), 314 at 16,384 (peak 80 GiB).
+Without checkpointing not even 8,192 tokens fit. The same training on Kaggle's four L4s in
+4-bit ran at 88-101 tokens/s.
