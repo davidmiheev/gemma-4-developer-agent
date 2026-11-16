@@ -87,3 +87,26 @@ def test_reply_is_rebuilt_in_model_syntax():
     assert final == "<|channel>thought\nDone.<channel|>FILE: a.py<turn|>"
     broken = {"tool_calls": [{"function": {"name": "read_file", "arguments": '{"filepath": '}}]}
     assert from_calls.completion_text(broken, "") is None
+
+
+def test_skipped_steps_are_context_only():
+    first = {"prompt_token_ids": [1, 2], "completion_token_ids": [7, 50], "skip": True}
+    second = {"prompt_token_ids": [1, 2, 7, 50, 3], "completion_token_ids": [8, 9]}
+    (seq,) = data.pack_trajectory([first, second], 100, stop_id=50)
+    assert seq["input_ids"] == [1, 2, 7, 50, 3, 8, 9]
+    assert seq["labels"] == [data.IGNORE] * 5 + [8, 9]
+    assert data.pack_trajectory([first], 100, stop_id=50) == []  # nothing left to train on
+
+
+def test_steps_shared_by_all_runs_are_marked():
+    import from_calls
+
+    call = lambda name, **args: {"tool_calls": [{"function": {"name": name, "arguments": args}}]}
+    # Same action whatever the thinking and the argument order; the runs part at step 2.
+    a = [{"action": from_calls.action_key({**call("grep", q="x", path="."), "reasoning": "one"})},
+         {"action": from_calls.action_key(call("read_file", path="a.py"))}]  # fmt: skip
+    b = [{"action": from_calls.action_key({**call("grep", path=".", q="x"), "reasoning": "two"})},
+         {"action": from_calls.action_key(call("read_file", path="b.py"))}]  # fmt: skip
+    assert from_calls.mark_shared([a, b]) == 2
+    assert [s.get("shared", False) for s in a] == [True, False]
+    assert from_calls.mark_shared([a]) == 0

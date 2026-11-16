@@ -67,3 +67,14 @@ def test_sequence_weights_scale_loss_and_gradients():
         if name in grads[0]:
             expected = (2.0 * grads[0][name] - 0.5 * grads[1][name]) / 2  # mean over both rows' tokens
             assert torch.allclose(param.grad, expected, atol=1e-5), name
+
+
+def test_global_weights_keep_the_size_of_the_difference():
+    import train_lora
+
+    runs = [{"group": "a", "reward": 0.08}, {"group": "a", "reward": 0.10},
+            {"group": "b", "reward": 0.0}, {"group": "b", "reward": 0.9}]  # fmt: skip
+    train_lora.global_weights(runs)
+    near_tie, clear = abs(runs[0]["weight"]), abs(runs[3]["weight"])
+    assert near_tie < 0.05 and clear > 1.0
+    assert runs[2]["weight"] == -runs[3]["weight"]

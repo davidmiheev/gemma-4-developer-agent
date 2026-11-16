@@ -62,6 +62,41 @@ def completion_text(reply: dict[str, Any], prompt: str) -> str | None:
     return text + ("<|tool_response>" if calls else "<turn|>")
 
 
+def action_key(reply: dict[str, Any]) -> str:
+    """What a step did, ignoring the thinking: its tool calls, or its final text."""
+    calls = []
+    for call in reply.get("tool_calls") or []:
+        function = call.get("function") or {}
+        arguments = function.get("arguments")
+        if isinstance(arguments, str):
+            try:
+                arguments = json.loads(arguments)
+            except ValueError:
+                pass
+        calls.append([function.get("name"), arguments])
+    return json.dumps(calls or (reply.get("content") or "").strip(), sort_keys=True)
+
+
+def mark_shared(group: list[list[dict[str, Any]]]) -> int:
+    """Mark the leading steps on which every run of a task did exactly the same.
+
+    Two runs that both start with the same search have only their sampled thinking to tell
+    them apart there; giving one a positive and the other a negative weight teaches nothing
+    about the choice that made the difference. Returns the number of steps marked.
+    """
+    if len(group) < 2:
+        return 0
+    shared = 0
+    for steps in zip(*group, strict=False):
+        if len({s["action"] for s in steps}) != 1:
+            break
+        shared += 1
+    for run in group:
+        for step in run[:shared]:
+            step["shared"] = True
+    return shared * len(group)
+
+
 def encode(tokenizer, text: str) -> list[int]:
     return tokenizer(text, add_special_tokens=False)["input_ids"]
 
@@ -91,8 +126,9 @@ def check(kit_path: str, tokenizer, limit: int = 30) -> dict[str, Any]:
 
 
 def convert(advantages_path: str, tokenizer, out_path: str) -> dict[str, Any]:
-    written = steps = dropped_steps = 0
-    with open(advantages_path, encoding="utf-8") as src, open(out_path, "w", encoding="utf-8") as out:
+    written = steps = dropped_steps = shared_steps = 0
+    records: list[dict[str, Any]] = []
+    with open(advantages_path, encoding="utf-8") as src:
         for line in src:
             run = json.loads(line)
             trace = Path(run["trace"])
@@ -108,17 +144,28 @@ def convert(advantages_path: str, tokenizer, out_path: str) -> dict[str, Any]:
                     dropped_steps += 1
                     continue
                 examples.append({"prompt_token_ids": encode(tokenizer, prompt),
-                                 "completion_token_ids": encode(tokenizer, reply)})  # fmt: skip
+                                 "completion_token_ids": encode(tokenizer, reply),
+                                 "action": action_key(call.get("response") or {})})  # fmt: skip
             if not examples:
                 continue
             steps += len(examples)
-            written += 1
-            out.write(json.dumps({
+            records.append({
                 "id": f"{run['source']}/{run['bundle']}/r{run['rep']}/{run['task']}",
                 "task_id": run["task"], "repository": run["task"].rsplit("_", 1)[0],
+                "group": f"{run['source']}/{run['bundle']}/{run['task']}",
                 "weight": run["advantage"], "reward": run["reward"], "sft_examples": examples,
-            }) + "\n")  # fmt: skip
-    return {"trajectories": written, "steps": steps, "steps_dropped_malformed": dropped_steps}
+            })  # fmt: skip
+    groups: dict[str, list] = {}
+    for record in records:
+        groups.setdefault(record["group"], []).append(record["sft_examples"])
+    for group in groups.values():
+        shared_steps += mark_shared(group)
+    with open(out_path, "w", encoding="utf-8") as out:
+        for record in records:
+            out.write(json.dumps(record) + "\n")
+            written += 1
+    return {"trajectories": written, "steps": steps, "steps_dropped_malformed": dropped_steps,
+            "steps_shared_by_all_runs": shared_steps}  # fmt: skip
 
 
 if __name__ == "__main__":

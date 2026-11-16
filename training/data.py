@@ -44,18 +44,18 @@ def pack_trajectory(
     labels: list[int] = []  # labels for prompt_prev (the reply is appended at flush)
     count = 0
     head_prev = 0  # leading reply tokens of the open step that are not supervised
+    skip_prev = False  # the open step is context only (``skip``): its reply is not supervised
 
     def flush() -> None:
-        nonlocal prompt_prev, reply_prev, labels, count, head_prev
+        nonlocal prompt_prev, reply_prev, labels, count, head_prev, skip_prev
         if count:
-            sequences.append(
-                {
-                    "input_ids": prompt_prev + reply_prev,
-                    "labels": labels + [IGNORE] * head_prev + list(reply_prev[head_prev:]),
-                    "steps": count,
-                }
-            )
-        prompt_prev, reply_prev, labels, count, head_prev = [], [], [], 0, 0
+            head = len(reply_prev) if skip_prev else head_prev
+            full = labels + [IGNORE] * head + list(reply_prev[head:])
+            if any(x != IGNORE for x in full):
+                sequences.append(
+                    {"input_ids": prompt_prev + reply_prev, "labels": full, "steps": count}
+                )
+        prompt_prev, reply_prev, labels, count, head_prev, skip_prev = [], [], [], 0, 0, False
 
     for step in steps:
         prompt, reply = list(step["prompt_token_ids"]), list(step["completion_token_ids"])
@@ -65,7 +65,10 @@ def pack_trajectory(
         merged = False
         if count and not step.get("separate"):
             exact = prompt_prev + reply_prev
-            if _starts_with(prompt, exact):
+            if skip_prev and _starts_with(prompt, prompt_prev):
+                labels = labels + [IGNORE] * (len(prompt) - len(prompt_prev))
+                merged = True
+            elif _starts_with(prompt, exact):
                 labels = labels + list(reply_prev) + [IGNORE] * (len(prompt) - len(exact))
                 merged = True
             elif stop_id is not None and _starts_with(prompt, prompt_prev):
@@ -82,6 +85,7 @@ def pack_trajectory(
             labels = [IGNORE] * len(prompt)
         prompt_prev, reply_prev = prompt, reply
         head_prev = int(step.get("unsupervised_head", 0))
+        skip_prev = bool(step.get("skip"))
         count += 1
         if step.get("separate"):
             flush()
@@ -102,7 +106,8 @@ def kit_trajectories(path: str | Path, encode=None) -> Iterator[dict[str, Any]]:
     unsupervised so the adapter is not taught to skip thinking.
 
     A record's optional ``weight`` (default 1) scales its loss; RL data puts the run's
-    advantage there (``gda.rl``).
+    advantage there (``gda.rl``), with ``reward`` and ``group`` (the runs it is compared
+    with). A step marked ``shared`` is kept as context but not trained on.
     """
     with open(path, encoding="utf-8") as handle:
         for line in handle:
@@ -122,12 +127,15 @@ def kit_trajectories(path: str | Path, encode=None) -> Iterator[dict[str, Any]]:
                             "unsupervised_head": int(reply[0] == CHANNEL_CLOSE)}  # fmt: skip
                 elif prompt:
                     step = {"prompt_token_ids": prompt, "completion_token_ids": reply}
+                    if e.get("shared"):  # every run of the task did the same up to here
+                        step["skip"] = True
                 else:
                     continue
                 steps.append(step)
             yield {"id": rec.get("id"), "task": rec.get("task_id") or rec.get("instance"),
                    "repository": (rec.get("repository") or rec.get("repo") or "").lower(),
-                   "weight": float(rec.get("weight", 1.0)), "steps": steps}  # fmt: skip
+                   "weight": float(rec.get("weight", 1.0)), "reward": rec.get("reward"),
+                   "group": rec.get("group"), "steps": steps}  # fmt: skip
 
 
 def split_by_repository(
@@ -138,7 +146,10 @@ def split_by_repository(
 
     train, valid = [], []
     for traj in trajectories:
-        digest = hashlib.sha256(str(traj.get("repository")).encode()).digest()
+        # RL records are held out by task (all runs of a task on one side): there are too few
+        # repositories in a round of rollouts to hold a whole one out.
+        key = traj.get("group") or traj.get("repository")
+        digest = hashlib.sha256(str(key).encode()).digest()
         (valid if digest[0] / 255.0 < holdout_share else train).append(traj)
     return train, valid
 

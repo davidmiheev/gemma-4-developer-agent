@@ -128,8 +128,9 @@ def collate(batch: list[dict], pad_id: int = 0) -> dict[str, torch.Tensor]:
 
 
 def build_sequences(paths: list[str], max_tokens: int, pack: str, stop_id: int | None,
-                    holdout_share: float, encode=None,
-                    extra_limit: int = 0) -> tuple[list[dict], list[dict], dict]:  # fmt: skip
+                    holdout_share: float, encode=None, extra_limit: int = 0,
+                    reweight: str | None = None,
+                    min_weight: float = 0.0) -> tuple[list[dict], list[dict], dict]:  # fmt: skip
     """``paths[0]`` is the main data; trajectories of the other files are capped at
     ``extra_limit`` each (0 = all), shortest first, to bound the cost of external data."""
     trajectories = list(data_mod.kit_trajectories(paths[0], encode))
@@ -137,6 +138,10 @@ def build_sequences(paths: list[str], max_tokens: int, pack: str, stop_id: int |
         more = [t for t in data_mod.kit_trajectories(extra, encode) if t["steps"]]
         more.sort(key=lambda t: max(len(s["prompt_token_ids"]) for s in t["steps"]))
         trajectories += more[:extra_limit] if extra_limit else more
+    if reweight == "global":
+        global_weights(trajectories)
+    if min_weight:
+        trajectories = [t for t in trajectories if abs(t.get("weight", 1.0)) >= min_weight]
     train, valid = data_mod.split_by_repository(trajectories, holdout_share)
     stop = stop_id if pack == "rendered" else None
     if pack == "step":  # one sequence per step: exact targets, most compute
@@ -164,6 +169,25 @@ def build_sequences(paths: list[str], max_tokens: int, pack: str, stop_id: int |
         "supervised_tokens_train": sum(x != data_mod.IGNORE for s in train_seqs for x in s["labels"]),
     }  # fmt: skip
     return train_seqs, valid_seqs, info
+
+
+def global_weights(trajectories: list[dict], clip: float = 2.0) -> None:
+    """Set each run's weight to its reward minus its group's mean, over the spread of all groups.
+
+    Normalising inside a group of two always gives +1 and -1, whether the rewards were 0.08
+    and 0.10 or 0.0 and 0.9. One common scale keeps the size of the difference.
+    """
+    groups: dict[str, list[dict]] = {}
+    for t in trajectories:
+        if t.get("reward") is not None:
+            groups.setdefault(t.get("group") or t.get("task") or "", []).append(t)
+    centred = []
+    for runs in groups.values():
+        mean = sum(r["reward"] for r in runs) / len(runs)
+        centred += [(r, r["reward"] - mean) for r in runs]
+    spread = (sum(c * c for _, c in centred) / max(len(centred), 1)) ** 0.5 or 1.0
+    for run, c in centred:
+        run["weight"] = max(-clip, min(clip, c / spread))
 
 
 def by_sign(model, sequences: list[dict], vocab: int | None, per_sign: int = 6) -> dict | None:
@@ -273,6 +297,14 @@ def main(argv: list[str] | None = None) -> int:
                     help="also save the adapter every N optimizer steps, so a crash loses little")
     ap.add_argument("--gpu-headroom-gib", type=float, default=5.0,
                     help="memory per GPU kept free of weights, for activations")  # fmt: skip
+    ap.add_argument("--no-grad-checkpointing", action="store_true",
+                    help="keep all activations: faster when the GPU has the memory for it")
+    ap.add_argument("--attn", help="attention implementation passed to the loader (sdpa, eager)")
+    ap.add_argument("--reweight", choices=["global"],
+                    help="recompute weights from the records' rewards: (reward - mean of the "
+                    "run's group) / spread over all groups, so near-ties count for little")  # fmt: skip
+    ap.add_argument("--min-weight", type=float, default=0.0,
+                    help="drop training trajectories whose |weight| is below this")
     ap.add_argument("--smoke", action="store_true")
     args = ap.parse_args(argv)
 
@@ -292,7 +324,7 @@ def main(argv: list[str] | None = None) -> int:
         encode = lambda text: _tok.encode(text, add_special_tokens=False).ids
     train_seqs, valid_seqs, info = build_sequences(
         args.data, args.max_tokens, args.pack, args.stop_id, args.holdout_share, encode,
-        args.extra_limit,
+        args.extra_limit, args.reweight, args.min_weight,
     )
     vocab = None
     if args.smoke:
@@ -318,6 +350,8 @@ def main(argv: list[str] | None = None) -> int:
                 load_in_4bit=True, bnb_4bit_quant_type="nf4",
                 bnb_4bit_compute_dtype=torch.bfloat16, bnb_4bit_use_double_quant=True,
             )  # fmt: skip
+        if args.attn:
+            kwargs["attn_implementation"] = args.attn
         model = AutoModelForCausalLM.from_pretrained(args.model, **kwargs)
         import gc
         from collections import Counter
@@ -332,7 +366,8 @@ def main(argv: list[str] | None = None) -> int:
             "reserved_gib": [round(torch.cuda.memory_reserved(i) / 2**30, 1)
                              for i in range(torch.cuda.device_count())],
         }}), flush=True)  # fmt: skip
-        model.gradient_checkpointing_enable()
+        if not args.no_grad_checkpointing:
+            model.gradient_checkpointing_enable()
     model.config.use_cache = False
 
     alpha = args.alpha if args.alpha is not None else args.rank
@@ -373,7 +408,7 @@ def main(argv: list[str] | None = None) -> int:
             args.max_tokens = max(fitting)
             train_seqs, valid_seqs, repacked = build_sequences(
                 args.data, args.max_tokens, args.pack, args.stop_id, args.holdout_share,
-                encode, args.extra_limit,
+                encode, args.extra_limit, args.reweight, args.min_weight,
             )
             info.update(repacked, max_tokens=args.max_tokens)
             print(json.dumps(info), flush=True)
