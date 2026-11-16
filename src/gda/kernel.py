@@ -116,7 +116,8 @@ def agent_config(
     ``eval_overrides`` that lift the time cap (``{"max_time_minutes": 30}``).
 
     ``adapter_kernels`` maps an adapter name to ``"<training kernel slug>"`` or
-    ``"<slug>:<run name>"``. The training kernel's output is attached and its adapter replaces
+    ``"<slug>:<run name>"``, or to ``"dataset/<dataset slug>:<folder>"`` for an adapter trained
+    elsewhere (Colab) and uploaded to a private dataset. The source is attached and its adapter replaces
     the files under ``adapters/<name>/`` of every bundle that has that folder, so large
     weights never pass through this repository.
     """
@@ -214,12 +215,15 @@ def build(
         metadata["docker_image"] = DOCKER_IMAGE
     if config["mode"] == "agent":
         metadata["model_sources"] = [MODEL_SOURCE.format(model=config["model"])]
-        metadata["kernel_sources"] = sorted(
-            f"{owner}/{ref.split(':')[0]}" for ref in config.get("adapter_kernels", {}).values()
-        )
+        refs = sorted({ref.split(":")[0] for ref in config.get("adapter_kernels", {}).values()})
+        metadata["kernel_sources"] = [f"{owner}/{r}" for r in refs if not r.startswith("dataset/")]
+        metadata["dataset_sources"] = [
+            *metadata["dataset_sources"],
+            *(f"{owner}/{r.removeprefix('dataset/')}" for r in refs if r.startswith("dataset/")),
+        ]
     if any(isinstance(text, dict) and "attached" in text
            for files in (config.get("bundles") or {}).values() for text in files.values()):  # fmt: skip
-        metadata["dataset_sources"] = [*DATASETS, ATTACHED_DATASET.format(owner=owner)]
+        metadata["dataset_sources"] = [*metadata["dataset_sources"], ATTACHED_DATASET.format(owner=owner)]
     if config.get("task_dataset"):
         metadata["dataset_sources"] = [*metadata["dataset_sources"], config["task_dataset"]]
     if training:

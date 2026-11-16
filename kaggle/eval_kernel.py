@@ -556,6 +556,7 @@ def write_bundles() -> dict[str, Path]:
             if not target.is_dir():
                 continue
             slug, _, run = ref.partition(":")
+            slug = slug.removeprefix("dataset/")  # a private dataset instead of a kernel's output
             hits = sorted(
                 h for h in glob.glob(f"/kaggle/input/**/{slug}/**/adapter_model.safetensors", recursive=True)
                 if not run or f"/{run}/" in h
