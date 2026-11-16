@@ -1,0 +1,97 @@
+# Training and rollouts: the plan
+
+Goal, in the user's order of priority: get as much experience with reinforcement learning as
+we can, find out what the agent can do with the graph tools, and raise the score if those two
+allow it. Results go to docs/EXPERIMENTS.md; how to drive Colab is in docs/COLAB.md.
+
+## Who does what
+
+| Step | Where | Why |
+|---|---|---|
+| Rollouts (the agent runs tasks, we record every model call) | Kaggle, 4 x L4 | Free (30 GPU hours a week, L4 x 4 is billed double), the harness and the task data are already there, and no credentials leave Kaggle. |
+| Scoring and data building | this machine, CPU | `gda locate-score`, `training/from_calls.py`. |
+| Training | Colab G4 (96 GB) | The 31B model fits in full precision on one card, which is several times faster than 4-bit across four L4s (88-101 tokens/s there). |
+| Evaluation of an adapter | Kaggle | Same harness as the leaderboard. |
+
+Kaggle's GPU quota resets on Saturdays 00:00 UTC (next: 2026-11-21). Colab had 76.95 units on
+2026-11-16; a G4 hour is about 10 units, an L4 hour 1.94.
+
+## One round
+
+1. **Rollouts.** `gda kernel agent` with a locate bundle, sampling temperature 1.0, several
+   runs per task (at least 2; 4 gives a better baseline), caps 6 minutes / 10 tool calls.
+   Tasks: `splits/berth_rl.txt` (142 Berth tasks, 21 repositories, `--task-dataset
+   jayp2005/berth-swe-tasks`) for training rounds; the competition's own tasks are kept for
+   evaluation so that we never train on what we measure with.
+2. **Score.** `gda locate-score RESULTS --gold data/gold_locations_berth.json --out
+   advantages.jsonl`. Reward: 1.0 for naming a changed function, 0.6 if it is only under OTHER
+   PLACES, 0.3 for the file, plus 0.2 for covering all changed functions, minus 0.02 per call.
+   No tests are run, so a round costs minutes, not hours.
+3. **Build training records.** `python training/from_calls.py convert advantages.jsonl
+   TOKENIZER rl.jsonl`. Steps on which every run of a task did exactly the same (same tool,
+   same arguments) are marked and kept as context only.
+4. **Train** on Colab: `training/train_lora.py --reweight global --min-weight 0.1`. A run's
+   weight is its reward minus the mean of its task's runs, divided by the spread over all
+   tasks, clipped to +-2. Replies of better runs are made more likely, replies of worse runs
+   less likely.
+5. **Check before spending rollouts on the adapter.** `loss_by_advantage_sign` in
+   `training_summary.json` must show the loss on good runs going down and on bad runs going
+   up, on held-out tasks too. If both go down the update only imitated; do not evaluate it.
+6. **Next rollouts with the adapter** (bundle with `adapters/<name>/`), compare mean reward
+   with the round before on the same tasks, and go to 2.
+
+## What is planned now
+
+- **Before the Kaggle reset (Colab only):**
+  1. Small-model test on the L4 (E4B, the 34 runs of pilot 2): does the check in step 5 pass?
+     It decides epochs and learning rate for the 31B update.
+  2. On the G4, `colab/train_31b.sh`: one RL update of the 31B model on the same 34 runs,
+     then supervised training on the public kit (`lora_native_resolved.jsonl`, 1,766 steps,
+     1.87 M tokens per epoch at a 16,384-token cap, 2 epochs).
+- **After the reset (alternating):**
+  1. Evaluate both adapters on Kaggle: locate reward on Berth for the RL adapter, resolved
+     tasks on the dev split for the supervised one.
+  2. Graph tools against grep under equal caps (`locate_trace` / `locate_graph` /
+     `locate_shell`), still owed from the pilots.
+  3. RL rounds on `splits/berth_rl.txt`, 4 runs per task, 16 concurrent episodes.
+
+## Efficiency: what already works
+
+- **Packing.** A trajectory's steps share their history, so one sequence supervises all of
+  them: 8 times fewer tokens than one example per step (kit: 14.9 M -> 1.87 M).
+- **Loss on supervised positions only, in chunks** (`SparseLoss`): the 262k-token output layer
+  is never applied to the whole sequence, which is what made long sequences fit at all.
+- **Full precision on one big card instead of 4-bit on four small ones.** No de-quantising in
+  every layer and no hops between cards.
+- **`--bench-both`** times a step with and without gradient checkpointing after one model
+  load and trains with the faster one that fits.
+- **Cap of 16,384 tokens.** At 12,288 the final report of the longest locate runs is cut off
+  (the step that carries most of the reward signal); above 16,384 nothing more is gained.
+- **`--min-weight 0.1`** drops runs whose reward hardly differs from their task's mean: they
+  cost a full forward and backward pass and contribute almost no gradient.
+- **Locate-only episodes** give a reward without running tests, so one rollout is about five
+  minutes instead of thirty.
+- **`--save-every N`** keeps an adapter on disk during training; a lost runtime then loses
+  minutes.
+
+## Caveats
+
+- **Two runs per task is a weak baseline.** Normalising inside such a pair gives +1 and -1
+  whether the rewards were 0.08 and 0.10 or 0.0 and 0.9; that is why weights are now scaled
+  over all tasks (`--reweight global`). Prefer 4 runs per task in new rollouts.
+- **Rebuilt replies.** The harness stores parsed replies, not tokens; `from_calls.py` rebuilds
+  the text. It matched the served text in 1,726 of 1,766 kit steps (98%).
+- **The reward is a proxy.** Naming the right function is not fixing it. Any adapter that
+  improves the locate reward still has to show it on resolved tasks.
+- **Berth's answer key lists a class next to its edited method**, so naming only the class
+  earns function credit there. Slightly more lenient than our own key.
+- **Negative weights can push the loss up without bound.** Keep the learning rate at or below
+  1e-4, weights clipped, and stop if the loss on good runs rises as well.
+- **Adapters trained on Colab** are not kernel outputs, so the evaluation kernel cannot take
+  them with `adapter_kernels`. Upload them to a private Kaggle dataset and attach it (the
+  mechanism used for `cg_vendor.txt`); never commit weights.
+- **Supervised adapters have not helped so far**: v1 solved 4 of 18 against 6 of 18 without
+  it and was 54% slower; v2 was never evaluated. Treat the kit run as a baseline for the RL
+  adapters, not as the main bet.
+- **Thinking budget stays at 1,024**: 26-28% of calls need more than 512 tokens.
+- **Colab runtimes vanish** when idle and bill when forgotten: see docs/COLAB.md.

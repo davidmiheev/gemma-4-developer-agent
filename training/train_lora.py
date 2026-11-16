@@ -299,6 +299,9 @@ def main(argv: list[str] | None = None) -> int:
                     help="memory per GPU kept free of weights, for activations")  # fmt: skip
     ap.add_argument("--no-grad-checkpointing", action="store_true",
                     help="keep all activations: faster when the GPU has the memory for it")
+    ap.add_argument("--bench-both", action="store_true",
+                    help="with --bench-lengths: also time steps without gradient checkpointing "
+                    "and train that way if --max-tokens fits and it is faster")  # fmt: skip
     ap.add_argument("--attn", help="attention implementation passed to the loader (sdpa, eager)")
     ap.add_argument("--reweight", choices=["global"],
                     help="recompute weights from the records' rewards: (reward - mean of the "
@@ -389,6 +392,23 @@ def main(argv: list[str] | None = None) -> int:
         model.train()
         rows = bench(model, train_seqs, args.bench_lengths)
         (out / "bench.json").write_text(json.dumps(rows, indent=2) + "\n")
+        if args.bench_both:
+            inner = peft_model.base_model.model
+            inner.gradient_checkpointing_disable()
+            torch.cuda.empty_cache()
+            plain = bench(model, train_seqs, args.bench_lengths)
+            (out / "bench_no_checkpointing.json").write_text(json.dumps(plain, indent=2) + "\n")
+            speed = lambda table: max((r["tokens_per_second"] for r in table if r.get("fits")
+                                       and r["length"] >= min(args.max_tokens, max(args.bench_lengths))),
+                                      default=0)  # fmt: skip
+            keep_plain = speed(plain) > speed(rows)
+            print(json.dumps({"checkpointing": not keep_plain, "tokens_per_second_with": speed(rows),
+                              "tokens_per_second_without": speed(plain)}), flush=True)  # fmt: skip
+            if keep_plain:
+                rows = plain
+            else:
+                inner.gradient_checkpointing_enable()
+            torch.cuda.empty_cache()
         fitting = [r["length"] for r in rows if r["fits"]]
         if args.bench_only:
             return 0
