@@ -46,6 +46,7 @@ EOF
   ;;
 get)
   out="$WORK/$2.$(basename "$3")"
+  rm -f "$out"  # never show an old copy when the download fails
   timeout 120 "$COLAB" download -s "$2" "$3" "$out" 2>&1 | quiet | grep -v Downloaded
   tr '\r' '\n' < "$out" 2> /dev/null | tail -n "${4:-20}"
   ;;
