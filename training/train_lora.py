@@ -132,7 +132,8 @@ def collate(batch: list[dict], pad_id: int = 0) -> dict[str, torch.Tensor]:
 def build_sequences(paths: list[str], max_tokens: int, pack: str, stop_id: int | None,
                     holdout_share: float, encode=None, extra_limit: int = 0,
                     reweight: str | None = None,
-                    min_weight: float = 0.0) -> tuple[list[dict], list[dict], dict]:  # fmt: skip
+                    min_weight: float = 0.0,
+                    negative_scale: float = 1.0) -> tuple[list[dict], list[dict], dict]:  # fmt: skip
     """``paths[0]`` is the main data; trajectories of the other files are capped at
     ``extra_limit`` each (0 = all), shortest first, to bound the cost of external data."""
     trajectories = list(data_mod.kit_trajectories(paths[0], encode))
@@ -162,6 +163,8 @@ def build_sequences(paths: list[str], max_tokens: int, pack: str, stop_id: int |
     train_seqs, valid_seqs = to_seqs(train), to_seqs(valid)
     for seq in train_seqs:
         seq["advantage"] = seq["weight"]
+        if seq["weight"] < 0:
+            seq["weight"] *= negative_scale
     for seq in valid_seqs:  # held-out loss is the plain one; the advantage is kept for by_sign()
         seq["advantage"], seq["weight"] = seq["weight"], 1.0
     info = {
@@ -199,8 +202,9 @@ def by_sign(model, sequences: list[dict], vocab: int | None, per_sign: int = 6) 
     the replies of good runs more likely (loss down) and those of bad runs less likely (up).
     None when the data carries no advantages (ordinary imitation training).
     """
-    groups = {"good_runs": [s for s in sequences if s.get("advantage", 1.0) > 0][:per_sign],
-              "bad_runs": [s for s in sequences if s.get("advantage", 1.0) < 0][:per_sign]}  # fmt: skip
+    ranked = sorted(sequences, key=lambda s: -abs(s.get("advantage", 1.0)))  # clearest cases first
+    groups = {"good_runs": [s for s in ranked if s.get("advantage", 1.0) > 0][:per_sign],
+              "bad_runs": [s for s in ranked if s.get("advantage", 1.0) < 0][:per_sign]}  # fmt: skip
     if not groups["bad_runs"]:
         return None
     device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
@@ -308,6 +312,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--reweight", choices=["global"],
                     help="recompute weights from the records' rewards: (reward - mean of the "
                     "run's group) / spread over all groups, so near-ties count for little")  # fmt: skip
+    ap.add_argument("--negative-scale", type=float, default=1.0,
+                    help="multiply negative weights by this; below 1 the update leans towards "
+                    "imitating good runs, which keeps the loss on good runs from rising too")  # fmt: skip
     ap.add_argument("--min-weight", type=float, default=0.0,
                     help="drop training trajectories whose |weight| is below this")
     ap.add_argument("--smoke", action="store_true")
@@ -329,7 +336,7 @@ def main(argv: list[str] | None = None) -> int:
         encode = lambda text: _tok.encode(text, add_special_tokens=False).ids
     train_seqs, valid_seqs, info = build_sequences(
         args.data, args.max_tokens, args.pack, args.stop_id, args.holdout_share, encode,
-        args.extra_limit, args.reweight, args.min_weight,
+        args.extra_limit, args.reweight, args.min_weight, args.negative_scale,
     )
     vocab = None
     if args.smoke:
@@ -430,7 +437,7 @@ def main(argv: list[str] | None = None) -> int:
             args.max_tokens = max(fitting)
             train_seqs, valid_seqs, repacked = build_sequences(
                 args.data, args.max_tokens, args.pack, args.stop_id, args.holdout_share,
-                encode, args.extra_limit, args.reweight, args.min_weight,
+                encode, args.extra_limit, args.reweight, args.min_weight, args.negative_scale,
             )
             info.update(repacked, max_tokens=args.max_tokens)
             print(json.dumps(info), flush=True)
