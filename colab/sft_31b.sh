@@ -8,6 +8,6 @@ M=/content/models/31b
 hf download google/gemma-4-31B-it-qat-q4_0-unquantized --local-dir $M > /content/dl.log 2>&1
 INIT=""; [ -f /content/init_adapter/adapter_model.safetensors ] && INIT="--init-adapter /content/init_adapter"
 python training/train_lora.py --model $M --gpu-headroom-gib 4 --max-tokens 16384 --grad-accum 4 \
-   --data data/kit/lora_native_resolved.jsonl --epochs ${SFT_EPOCHS:-1} --lr 2e-4 --save-every 4 \
+   --data data/kit/lora_native_resolved.jsonl --epochs 1 --lr ${SFT_LR:-1.5e-4} --max-steps ${SFT_STEPS:-27} --save-every 3 \
    --max-minutes ${SFT_MINUTES:-90} $INIT --out out/sft_v3 > sft_v3.log 2>&1
 echo "sft exit $?"
