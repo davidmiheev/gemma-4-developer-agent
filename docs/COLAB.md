@@ -48,7 +48,10 @@ transformers 5.22 and peft 0.21 preinstalled, and have open internet.
    `scripts/colab.sh start` runs the job as one long notebook cell and keeps the local
    command attached. Nothing protects against a worker restart, so plan for losing the
    runtime: `--save-every` in training, `scripts/colab.sh watch` to copy the saved adapter
-   here every few minutes, and `--init-adapter` to continue on a new runtime.
+   here every few minutes, and `--init-adapter` to continue on a new runtime. After a restart of
+   this machine, run `scripts/colab.sh reattach NAME` at once (a G4 died within minutes of the
+   connection dropping on 2026-11-17 02:46; after a restart at 08:09 the G4 was
+   reattached within two minutes and kept training).
 3. **While that cell runs, nothing else can be executed** (one kernel, one cell at a time).
    Read progress through files instead: `get` and `fetch` use the file interface, which
    works while the kernel is busy. So a job must write everything worth seeing to files.

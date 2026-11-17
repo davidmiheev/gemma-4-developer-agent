@@ -8,6 +8,7 @@
 #   scripts/colab.sh get NAME REMOTE [N]  print the last N lines (default 20) of a remote file
 #   scripts/colab.sh fetch NAME REMOTE LOCAL
 #   scripts/colab.sh watch NAME REMOTE_OUT LOCAL_DIR [MIN]  keep a local copy of the saved adapter
+#   scripts/colab.sh reattach NAME          after a restart here: hold the kernel connection again
 #   scripts/colab.sh list                 runtimes that exist on the server, and the balance
 #   scripts/colab.sh down NAME            stop the runtime, then stop anything left on the server
 set -u
@@ -65,6 +66,13 @@ get)
   tr '\r' '\n' < "$out" 2> /dev/null | tail -n "${4:-20}"
   ;;
 fetch) timeout 1800 "$COLAB" download -s "$2" "$3" "$4" 2>&1 | quiet | tail -1 ;;
+reattach)
+  # After this machine restarts: queue a trivial cell behind the running job, which holds a
+  # connection to the kernel again (the job itself goes on), and restart the adapter copies.
+  echo 'print("reattached")' > "$WORK/attach.py"
+  nohup "$COLAB" exec -s "$2" --timeout 86400 -f "$WORK/attach.py" > "$WORK/$2.attach.log" 2>&1 &
+  echo "reattached; restart the copies with: scripts/colab.sh watch $2 REMOTE_OUT LOCAL_DIR"
+  ;;
 watch)
   # scripts/colab.sh watch NAME REMOTE_OUT LOCAL_DIR [MINUTES]: copy the latest saved adapter
   # and the logs here every few minutes, so a lost runtime loses little.
