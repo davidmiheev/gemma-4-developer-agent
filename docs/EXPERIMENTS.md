@@ -548,3 +548,27 @@ Quota left this week: about 0.7 hours.
   486 / 314 tokens/s at 8k / 16k (docs/COLAB.md).
 - **Lost runs.** Two L4 runs and one G4 start were lost to Colab reclaiming runtimes
   (docs/COLAB.md, rule 2); about 4 units in all.
+
+### 2026-11-16/17: first RL update of the 31B model (`rl_r0`, Colab G4)
+
+34 runs of pilot 2 (`locate_graph`), 20 for training and 10 held out by task, 16,384-token
+cap, rank 16 on the attention projections, 26 updates (2 passes), lr 1e-4, negative weights
+x 0.3, full precision with gradient checkpointing. 40 minutes of training at 416 tokens/s,
+about 10 units including the model download and both measurements.
+
+| Plain loss on the clearest runs | Before | After |
+|---|---|---|
+| Good runs, training tasks | 0.230 | 0.205 |
+| Bad runs, training tasks | 0.263 | 0.271 |
+| Good runs, held-out tasks | 0.233 | 0.231 |
+| Bad runs, held-out tasks | 0.247 | 0.245 |
+
+On the training tasks the update does what a policy-gradient step should: replies of good
+runs became more likely, replies of bad runs less likely. On held-out tasks nothing moved
+(held-out loss 0.240 -> 0.238), so there is no sign yet that it changes behaviour on new
+tasks; 20 runs are far too few. The adapter is kept as `results/colab/rl_r0/` (not in the
+repository) and in the private Kaggle dataset `gda-adapters`, folder `rl_r0`; evaluate with
+`--adapter-from NAME=dataset/gda-adapters:rl_r0` after the quota reset.
+
+The supervised kit run that followed was lost about ten minutes in when this session's
+container restarted (the runtime is released when the local connection dies).
