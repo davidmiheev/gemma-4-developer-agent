@@ -54,7 +54,11 @@ transformers 5.22 and peft 0.21 preinstalled, and have open internet.
    works while the kernel is busy. So a job must write everything worth seeing to files.
 4. **Requests for a runtime fail in several ways.** A G4 took under 2 minutes once, and
    another time failed twice (a read timeout after 2 minutes, "Bad Gateway" after 15) before
-   the third request was granted in 7 minutes. `up` waits up to 25 minutes
+   the third request was granted in 7 minutes. On 2026-11-17 two requests ended with "Connection reset by
+   peer": this session's network proxy closes connections held open for about 7 minutes
+   (`curl "$HTTPS_PROXY/__agentproxy/status"` lists them as `server_draining`). `up` now sets
+   a 5-minute read timeout so the tool retries on its own, after checking whether the first
+   request was granted. `up` waits up to 25 minutes
    (`COLAB_CLI_REQUEST_TIMEOUT`); after a failure check `list` before sending another.
 5. **No credentials on the runtime.** Kaggle and Hugging Face tokens stay on this machine.
    Consequences:

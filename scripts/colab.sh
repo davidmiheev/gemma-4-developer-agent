@@ -23,7 +23,12 @@ up)
     echo "a 'colab new' request is still pending; not sending a second one"; exit 1
   fi
   # A request that is killed locally can still be granted later: never retry blindly.
-  COLAB_CLI_REQUEST_TIMEOUT=900 nohup timeout 1500 "$COLAB" new --gpu "$3" --session "$2" > "$WORK/$2.new.log" 2>&1 &
+  # Our network proxy closes a connection held open for about 7 minutes ("server_draining"),
+  # which surfaced as "Connection reset by peer" and ended the request. A 5-minute read
+  # timeout makes the tool itself give up first, ask Colab whether the runtime was granted
+  # meanwhile, and only then ask again (its own retry path), up to 6 times.
+  COLAB_CLI_REQUEST_TIMEOUT=300 COLAB_CLI_ASSIGN_RETRIES=6 COLAB_CLI_RETRY_BACKOFF=5 \
+    nohup timeout 2400 "$COLAB" new --gpu "$3" --session "$2" > "$WORK/$2.new.log" 2>&1 &
   echo "requested; poll with: scripts/colab.sh list"
   ;;
 put) timeout 900 "$COLAB" upload -s "$2" "$3" "$4" 2>&1 | quiet | tail -1 ;;
