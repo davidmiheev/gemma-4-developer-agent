@@ -90,7 +90,9 @@ Kaggle's GPU quota resets on Saturdays 00:00 UTC (next: 2026-11-21). Colab had 7
 - **Adapters trained on Colab** are not kernel outputs, so the evaluation kernel cannot take
   them as a kernel's output. Upload them to a private Kaggle dataset, one folder per adapter
   (`gda-adapters/rl_r0/adapter_model.safetensors` and `adapter_config.json`), and pass
-  `--adapter-from NAME=dataset/gda-adapters:rl_r0`. Never commit weights.
+  `--adapter-from NAME=dataset/gda-adapters:rl_r0` (or `:sft_v3`). The dataset must hold
+  at least two folders: with a single one, Kaggle put its files at the top level. Never
+  commit weights.
 - **Supervised adapters have not helped so far**: v1 solved 4 of 18 against 6 of 18 without
   it and was 54% slower; v2 was never evaluated. Treat the kit run as a baseline for the RL
   adapters, not as the main bet.

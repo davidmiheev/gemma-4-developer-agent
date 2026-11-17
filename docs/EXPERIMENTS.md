@@ -570,5 +570,32 @@ tasks; 20 runs are far too few. The adapter is kept as `results/colab/rl_r0/` (n
 repository) and in the private Kaggle dataset `gda-adapters`, folder `rl_r0`; evaluate with
 `--adapter-from NAME=dataset/gda-adapters:rl_r0` after the quota reset.
 
-The supervised kit run that followed was lost about ten minutes in when this session's
-container restarted (the runtime is released when the local connection dies).
+### 2026-11-17: supervised kit adapter of the 31B model (`sft_v3`, Colab G4)
+
+`lora_native_resolved.jsonl` from the public kit (89 training and 14 held-out trajectories,
+153 packed sequences, 1.48 M tokens per pass), 16,384-token cap, rank 16, lr 2e-4 then 1.5e-4,
+gradient accumulation 4. It took three runtimes:
+
+1. 2026-11-16 22:45: lost about ten minutes in, when this session's container restarted.
+2. 02:19: about 12 updates (lr 2e-4), adapter copied here at 02:46, then the runtime was lost.
+3. 07:56: continued from that adapter for 27 updates (lr 1.5e-4), 43 minutes at 402
+   tokens/s; this session's container restarted twice during the run (08:09, 08:24) and
+   `scripts/colab.sh reattach` kept the runtime.
+
+The second part started before `--order-seed` existed, so its order differed from the first:
+about 1.2 passes in all, some sequences twice, some not at all.
+
+| | Value |
+|---|---|
+| Held-out loss, start of part 3 (after part 2) | 0.1311 |
+| Held-out loss, end | 0.1310 |
+| Training loss, part 3 | 0.12 |
+
+The held-out loss did not move in part 3, so whatever the kit teaches was learned in the first
+dozen updates (v2, trained in 4-bit on Kaggle, went 0.176 -> 0.147 on its own held-out set;
+the numbers are not comparable). The adapter is in `results/colab/sft_v3/` and in the private
+dataset `gda-adapters`, folder `sft_v3`. Supervised adapters have not raised the resolve rate
+so far, so it is a baseline for the RL adapters rather than a candidate.
+
+Colab cost: about 21 units for both 31B jobs and the lost starts (76.95 -> 47.55 including
+all L4 runs).
