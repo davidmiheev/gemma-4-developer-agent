@@ -314,6 +314,10 @@ def main(argv: list[str] | None = None) -> int:
                     "run's group) / spread over all groups, so near-ties count for little")  # fmt: skip
     ap.add_argument("--init-adapter", help="continue from this saved adapter folder (after a "
                     "lost runtime); rank and targets come from the adapter")  # fmt: skip
+    ap.add_argument("--skip-sequences", type=int, default=0,
+                    help="with --init-adapter: training sequences the saved adapter has already "
+                    "seen (optimizer steps x --grad-accum); the order is fixed by --order-seed")  # fmt: skip
+    ap.add_argument("--order-seed", type=int, default=0)
     ap.add_argument("--negative-scale", type=float, default=1.0,
                     help="multiply negative weights by this; below 1 the update leans towards "
                     "imitating good runs, which keeps the loss on good runs from rising too")  # fmt: skip
@@ -449,6 +453,15 @@ def main(argv: list[str] | None = None) -> int:
             info.update(repacked, max_tokens=args.max_tokens)
             print(json.dumps(info), flush=True)
 
+    # Our own fixed order, not Trainer's shuffle: a run cut short can then continue with
+    # exactly the sequences it has not seen.
+    import random
+
+    random.Random(args.order_seed).shuffle(train_seqs)
+    train_seqs = train_seqs[args.skip_sequences:]
+    print(json.dumps({"order_seed": args.order_seed, "skipped": args.skip_sequences,
+                      "sequences_left": len(train_seqs)}), flush=True)  # fmt: skip
+
     valid_seqs = valid_seqs[:: max(1, len(valid_seqs) // max(args.eval_sequences, 1))][: args.eval_sequences]
 
     class Deadline(TrainerCallback):
@@ -486,7 +499,11 @@ def main(argv: list[str] | None = None) -> int:
         use_cpu=args.smoke,
     )
     training_args._n_gpu = min(training_args.n_gpu, 1)  # one copy of the model, never DataParallel
-    trainer = Trainer(
+    class InOrder(Trainer):
+        def _get_train_sampler(self, *args_, **kwargs):
+            return torch.utils.data.SequentialSampler(self.train_dataset)
+
+    trainer = InOrder(
         model=model,
         args=training_args,
         train_dataset=Sequences(train_seqs, vocab),
