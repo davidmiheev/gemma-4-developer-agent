@@ -68,11 +68,15 @@ transformers 5.22 and peft 0.21 preinstalled, and have open internet.
      Kaggle is downloaded here and uploaded with `put` (about 2 MB/s: 45 MB in 24 seconds).
    - Competition data therefore stays off Colab unless we decide to upload it; the snapshots
      alone are 20 GB. This is why rollouts stay on Kaggle (docs/RL_PLAN.md).
-6. **`pip uninstall -y torchao` before importing peft.** The preinstalled torchao 0.10 makes
+6. **Files above about 45 MB fail to upload in one request** ("400 Bad Request"; a 180 MB
+   adapter did, a 45 MB archive did not). `scripts/colab.sh put` sends anything over 40 MB in
+   32 MB chunks (`scripts/colab_put_big.py`, about 3 MB/s) and renames it into place at the
+   end. Downloads of 180 MB adapters work in one piece.
+7. **`pip uninstall -y torchao` before importing peft.** The preinstalled torchao 0.10 makes
    `get_peft_model` fail ("incompatible version of torchao").
-7. **Save as you go.** Use `--save-every` in training and write logs to `/content/gda/`;
+8. **Save as you go.** Use `--save-every` in training and write logs to `/content/gda/`;
    fetch adapters before `down`. Nothing on the runtime survives it.
-8. **Always finish with `down` and look at the printed usage rate.** It must be 0.00/hr.
+9. **Always finish with `down` and look at the printed usage rate.** It must be 0.00/hr.
 
 ## Signing in
 

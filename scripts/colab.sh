@@ -31,7 +31,15 @@ up)
     nohup timeout 2400 "$COLAB" new --gpu "$3" --session "$2" > "$WORK/$2.new.log" 2>&1 &
   echo "requested; poll with: scripts/colab.sh list"
   ;;
-put) timeout 900 "$COLAB" upload -s "$2" "$3" "$4" 2>&1 | quiet | tail -1 ;;
+put)
+  # One request per file fails with "400 Bad Request" somewhere above 45 MB: send big files
+  # in chunks (scripts/colab_put_big.py).
+  if [ "$(stat -c %s "$3")" -gt $((40 * 2**20)) ]; then
+    (cd / && "$PY" "$(cd "$(dirname "$0")" && pwd)/colab_put_big.py" "$2" "$(realpath "$3")" "$4") 2>&1 | quiet | tail -1
+  else
+    timeout 900 "$COLAB" upload -s "$2" "$3" "$4" 2>&1 | quiet | tail -1
+  fi
+  ;;
 start)
   timeout 120 "$COLAB" upload -s "$2" "$3" /content/job.sh 2>&1 | quiet | tail -1
   cat > "$WORK/$2.cell.py" <<'EOF'
