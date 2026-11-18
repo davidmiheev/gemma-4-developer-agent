@@ -42,18 +42,62 @@ Kaggle's GPU quota resets on Saturdays 00:00 UTC (next: 2026-11-21). Colab had 7
 
 ## What is planned now
 
-- **Before the Kaggle reset (Colab only):**
-  1. Small-model test on the L4 (E4B, the 34 runs of pilot 2): does the check in step 5 pass?
-     It decides epochs and learning rate for the 31B update.
-  2. On the G4, `colab/train_31b.sh`: one RL update of the 31B model on the same 34 runs,
-     then supervised training on the public kit (`lora_native_resolved.jsonl`, 1,766 steps,
-     1.87 M tokens per epoch at a 16,384-token cap, 2 epochs).
-- **After the reset (alternating):**
-  1. Evaluate both adapters on Kaggle: locate reward on Berth for the RL adapter, resolved
-     tasks on the dev split for the supervised one.
-  2. Graph tools against grep under equal caps (`locate_trace` / `locate_graph` /
-     `locate_shell`), still owed from the pilots.
-  3. RL rounds on `splits/berth_rl.txt`, 4 runs per task, 16 concurrent episodes.
+Done before the reset: the RL update `rl_r0` and the kit adapter `sft_v3` of the 31B model
+(docs/EXPERIMENTS.md, 2026-11-16/17), both in the private dataset `gda-adapters`.
+
+### Saturday 2026-11-21 (Kaggle GPU quota resets at 00:00 UTC; 30 hours, L4 x 4 billed double)
+
+All three kernels are built and checked (`gda kernel agent ...` without `--push`); add
+`--push` to start them. Kaggle runs at most two GPU sessions at once, so start A and B
+together (if Kaggle refuses a second GPU session, B waits for A) and C after them. Estimates assume about 5.5 minutes per episode
+at 16 concurrent episodes (measured: 5.3 minutes at 8; 16 is untested, and A will show it).
+
+| | Kernel | Bundles | Tasks | Episodes | Wall | Quota |
+|---|---|---|---|---|---|---|
+| A | `gda-locate-compare` | `locate_shell`, `locate_graph`, `locate_trace` | dev (30), 2 runs | 180 | ~1.3 h | ~2.6 h |
+| B | `gda-locate-rl-r0` | `locate_graph`, `locate_graph_rl` + `rl_r0` | dev (30), 2 runs | 120 | ~1 h | ~2 h |
+| C | `gda-berth-rl1` | `locate_trace` (or the winner of A) | `berth_rl` (142), 4 runs | 568 | ~3.5 h | ~7 h |
+
+```bash
+gda kernel agent experiments/locate_shell experiments/locate_graph experiments/locate_trace \
+  --slug gda-locate-compare --tasks-file splits/dev.txt --accelerator l4x4 --repeats 2 \
+  --rollout-concurrency 16 --max-wall-minutes 150
+```
+
+```bash
+gda kernel agent experiments/locate_graph experiments/locate_graph_rl --slug gda-locate-rl-r0 \
+  --tasks-file splits/dev.txt --accelerator l4x4 --repeats 2 --rollout-concurrency 16 \
+  --max-wall-minutes 120 --adapter-from rl_r0=dataset/gda-adapters:rl_r0
+```
+
+```bash
+gda kernel agent experiments/locate_trace --slug gda-berth-rl1 --tasks-file splits/berth_rl.txt \
+  --task-dataset jayp2005/berth-swe-tasks --accelerator l4x4 --repeats 4 \
+  --rollout-concurrency 16 --max-wall-minutes 300
+```
+
+Then `gda kernel fetch SLUG` and score:
+
+```bash
+gda locate-score results/gda-locate-compare --per-run
+```
+
+```bash
+gda locate-score results/gda-berth-rl1 --gold data/gold_locations_berth.json --out results/gda-berth-rl1/advantages.jsonl
+```
+
+Notes:
+
+- **Evaluation tasks.** The 30 dev tasks all change an existing function and none of them
+  is among the 17 tasks `rl_r0` was trained on, so B measures transfer to new tasks.
+- **A and B share no server.** B serves with LoRA switched on, which slowed v1 by about half;
+  comparing `locate_graph_rl` with B's own `locate_graph` keeps that out of the comparison.
+- **C's task list** depends on `gda-berth-controls2` (CPU, started 2026-11-18): tasks whose
+  sandbox cannot be set up are dropped from `splits/berth_rl.txt` before C is pushed.
+- **After C:** build training records (`training/from_calls.py convert`, tokenizer from the
+  Kaggle model cache), train `rl_r1` on Colab (docs/COLAB.md), evaluate on dev like B.
+- **Not planned:** a resolve-rate evaluation of `sft_v3` (30-minute episodes, about 4 quota
+  hours for 18 tasks x 2 bundles). Worth it only if the quota is left over.
 
 ## Efficiency: what already works
 

@@ -79,3 +79,16 @@ def test_small_adapter_weights_are_embedded_as_base64():
     blob = files["adapters/identity/adapter_model.safetensors"]
     assert set(blob) == {"b64"} and len(base64.b64decode(blob["b64"])) > 1000
     assert report.adapters == {"identity"}
+
+
+def test_adapter_from_a_private_dataset_is_attached_as_a_dataset(tmp_path):
+    bundle = REPO / "experiments" / "locate_graph_rl"
+    config = kernel.agent_config([bundle], ["rich_3043"],
+                                 adapter_kernels={"rl_r0": "dataset/gda-adapters:rl_r0"})  # fmt: skip
+    out = kernel.build("gda-test", config, "l4x4", owner="someone", out_root=tmp_path)
+    meta = json.loads((out / "kernel-metadata.json").read_text())
+    assert "someone/gda-adapters" in meta["dataset_sources"]
+    if (bundle / "skills/cg/scripts/cg_vendor.txt").exists():  # built by scripts/build_vendor.py
+        assert "someone/gda-cg-vendor" in meta["dataset_sources"]
+    assert meta["kernel_sources"] == []
+    assert embedded_config(out)["adapter_kernels"] == {"rl_r0": "dataset/gda-adapters:rl_r0"}

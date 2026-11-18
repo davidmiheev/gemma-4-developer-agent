@@ -28,3 +28,4 @@ kaggle.json
 !experiments/budget_fit_lora/adapters/kit_sft/adapter_model.safetensors
 experiments/*/skills/cg/scripts/cg_vendor.txt
 tools/cg_vendor.txt
+!experiments/locate_graph_rl/adapters/rl_r0/adapter_model.safetensors
