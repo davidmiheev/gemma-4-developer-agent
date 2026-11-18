@@ -7,6 +7,10 @@ task list balanced over repositories.
 
     python scripts/berth_gold.py [--per-repo 12]
         -> data/gold_locations_berth.json, splits/berth_rl.txt
+
+The committed splits/berth_rl.txt is the list from 2026-11-17 (142 tasks) minus the 19 whose
+reference patch failed in gda-berth-controls2; running this again now would pick 5 other,
+untested pydantic-settings tasks to fill that repository up to the cap.
 """
 
 from __future__ import annotations
@@ -17,7 +21,11 @@ from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SKIP_REPOS = {"jazzband/prettytable"}  # fails in our sandbox with and without the patch
+# Reference patch does not resolve in our sandbox (gda-berth-controls, gda-berth-controls2):
+# prettytable (pytest usage error), platformdirs and humanize (generated version module missing).
+SKIP_REPOS = {"jazzband/prettytable", "tox-dev/platformdirs", "python-humanize/humanize"}
+SKIP_TASKS = {"pydantic-settings_644", "pydantic-settings_648", "pydantic-settings_656",
+              "pydantic-settings_658", "pydantic-settings_663"}  # fmt: skip
 
 
 def split_node(node: str, files: list[str]) -> dict | None:
@@ -53,7 +61,7 @@ def main() -> int:
                 if hit:
                     functions.append(hit)
             if (not files or not functions or not task.get("harness_compatible")
-                    or task["repo"] in SKIP_REPOS or (task.get("quality") or {}).get("underspecified")):  # fmt: skip
+                    or task["repo"] in SKIP_REPOS or task["instance_id"] in SKIP_TASKS or (task.get("quality") or {}).get("underspecified")):  # fmt: skip
                 continue
             gold[task["instance_id"]] = {"files": sorted(files), "functions": functions}
             by_repo[task["repo"]].append((task["instance_id"], len(task["problem_statement"])))

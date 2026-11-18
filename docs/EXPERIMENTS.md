@@ -599,3 +599,28 @@ so far, so it is a baseline for the RL adapters rather than a candidate.
 
 Colab cost: about 21 units for both 31B jobs and the lost starts (76.95 -> 47.55 including
 all L4 runs).
+
+### 2026-11-18: Berth rollout tasks checked in our sandbox (`gda-berth-controls2`, CPU)
+
+The reference and the empty patch graded on the 133 tasks of `splits/berth_rl.txt` that the
+first check (12 tasks) had not covered. The empty patch resolved none. The reference patch
+resolved 114:
+
+| Repository | Tasks | Reference resolves |
+|---|---|---|
+| click, werkzeug, packaging, tomlkit | 12 each | all |
+| more-itertools, pluggy, tenacity, cattrs, marshmallow | 11, 11, 9, 7, 5 | all |
+| attrs, humanize | 4 each | 4, 0 |
+| boltons, pyparsing, markdown-it-py | 3, 3, 2 | all |
+| arrow, typer, structlog, cachetools | 1 each | all |
+| pydantic-settings | 12 | 7 |
+| platformdirs | 10 | 0 |
+
+- **platformdirs** and **humanize**: the package cannot be imported, because its version
+  module is generated at build time and the sandbox does not build it
+  (`ModuleNotFoundError: No module named 'platformdirs.version'`). A locate episode would still
+  run, but `cg run` and `cg tests` would fail on every call.
+- **pydantic-settings**: 5 tasks have tests that fail with the reference patch as well.
+
+All 19 are out of `splits/berth_rl.txt`: 123 tasks in 19 repositories, 4 runs each for the
+first Berth RL round (`gda-berth-rl1`, docs/RL_PLAN.md).

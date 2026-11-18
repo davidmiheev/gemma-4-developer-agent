@@ -56,7 +56,7 @@ at 16 concurrent episodes (measured: 5.3 minutes at 8; 16 is untested, and A wil
 |---|---|---|---|---|---|---|
 | A | `gda-locate-compare` | `locate_shell`, `locate_graph`, `locate_trace` | dev (30), 2 runs | 180 | ~1.3 h | ~2.6 h |
 | B | `gda-locate-rl-r0` | `locate_graph`, `locate_graph_rl` + `rl_r0` | dev (30), 2 runs | 120 | ~1 h | ~2 h |
-| C | `gda-berth-rl1` | `locate_trace` (or the winner of A) | `berth_rl` (142), 4 runs | 568 | ~3.5 h | ~7 h |
+| C | `gda-berth-rl1` | `locate_trace` (or the winner of A) | `berth_rl` (123), 4 runs | 492 | ~3 h | ~6 h |
 
 ```bash
 gda kernel agent experiments/locate_shell experiments/locate_graph experiments/locate_trace \
@@ -92,8 +92,9 @@ Notes:
   is among the 17 tasks `rl_r0` was trained on, so B measures transfer to new tasks.
 - **A and B share no server.** B serves with LoRA switched on, which slowed v1 by about half;
   comparing `locate_graph_rl` with B's own `locate_graph` keeps that out of the comparison.
-- **C's task list** depends on `gda-berth-controls2` (CPU, started 2026-11-18): tasks whose
-  sandbox cannot be set up are dropped from `splits/berth_rl.txt` before C is pushed.
+- **C's task list** is checked: `gda-berth-controls2` (CPU, 2026-11-18) graded the reference
+  and the empty patch on every task; the 19 whose reference failed are out of
+  `splits/berth_rl.txt` (123 tasks in 19 repositories left, docs/EXPERIMENTS.md).
 - **After C:** build training records (`training/from_calls.py convert`, tokenizer from the
   Kaggle model cache), train `rl_r1` on Colab (docs/COLAB.md), evaluate on dev like B.
 - **Not planned:** a resolve-rate evaluation of `sft_v3` (30-minute episodes, about 4 quota

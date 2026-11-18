@@ -1,5 +1,9 @@
 # Berth core tasks for locate rollouts: an existing function is edited, the task
 # runs in our sandbox, at most 12 per repository (scripts/berth_gold.py)
+# 2026-11-18: dropped the 19 tasks whose reference patch did not resolve in our sandbox
+# (gda-berth-controls2): platformdirs 10/10 and humanize 4/4 (the package's generated
+# version module is missing, so it cannot be imported), pydantic-settings 5/12 (some tests
+# fail with the reference patch too).
 starlette_3720  # Kludex/starlette
 arrow_1218  # arrow-py/arrow
 arrow_1222  # arrow-py/arrow
@@ -73,11 +77,6 @@ pydantic-settings_1069  # pydantic/pydantic-settings
 pydantic-settings_1076  # pydantic/pydantic-settings
 pydantic-settings_1077  # pydantic/pydantic-settings
 pydantic-settings_1093  # pydantic/pydantic-settings
-pydantic-settings_644  # pydantic/pydantic-settings
-pydantic-settings_648  # pydantic/pydantic-settings
-pydantic-settings_656  # pydantic/pydantic-settings
-pydantic-settings_658  # pydantic/pydantic-settings
-pydantic-settings_663  # pydantic/pydantic-settings
 packaging_1024  # pypa/packaging
 packaging_1146  # pypa/packaging
 packaging_1150  # pypa/packaging
@@ -115,10 +114,6 @@ cattrs_710  # python-attrs/cattrs
 cattrs_713  # python-attrs/cattrs
 cattrs_714  # python-attrs/cattrs
 cattrs_722  # python-attrs/cattrs
-humanize_272  # python-humanize/humanize
-humanize_297  # python-humanize/humanize
-humanize_329  # python-humanize/humanize
-humanize_334  # python-humanize/humanize
 tomlkit_471  # python-poetry/tomlkit
 tomlkit_477  # python-poetry/tomlkit
 tomlkit_486  # python-poetry/tomlkit
@@ -132,13 +127,3 @@ tomlkit_510  # python-poetry/tomlkit
 tomlkit_511  # python-poetry/tomlkit
 tomlkit_514  # python-poetry/tomlkit
 cachetools_436  # tkem/cachetools
-platformdirs_369  # tox-dev/platformdirs
-platformdirs_422  # tox-dev/platformdirs
-platformdirs_428  # tox-dev/platformdirs
-platformdirs_440  # tox-dev/platformdirs
-platformdirs_507  # tox-dev/platformdirs
-platformdirs_540  # tox-dev/platformdirs
-platformdirs_560  # tox-dev/platformdirs
-platformdirs_561  # tox-dev/platformdirs
-platformdirs_564  # tox-dev/platformdirs
-platformdirs_576  # tox-dev/platformdirs
