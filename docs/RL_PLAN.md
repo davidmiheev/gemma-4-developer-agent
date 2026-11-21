@@ -93,6 +93,11 @@ server stall 90 s in; it was pushed again with the new server guard but still wi
 will be skewed by cut-off episodes. C was pushed without waiting for A, since A can no longer
 fairly pick its bundle: `locate_trace`, the planned default, with a 12-minute episode cap.
 
+**Status (03:58 UTC).** A finished after two server stalls, which led to the cause: a vLLM
+tool-parser bug (docs/EXPERIMENTS.md, 2026-11-21). Kernels pushed from now on patch it. Graph
+tools beat grep (+0.11 mean reward, paired). C runs unpatched with at most 2 restarts, so it
+may stop early; if it does, push the remaining tasks again with the patched kernel.
+
 Notes:
 
 - **Which runs are training data.** Only C. A and B run on the 30 dev tasks, which are kept

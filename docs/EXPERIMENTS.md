@@ -684,3 +684,53 @@ A queued kernel version cannot be cancelled from here: the Kaggle CLI has no can
 and the API's `cancel-session` needs a session id that neither the CLI, the SDK's status call
 nor the MCP tools return. Decide a kernel's settings before pushing it; a second push queues
 a second run rather than replacing the first (not verified, but assume it).
+
+### 2026-11-21: why the model server stops answering - a vLLM parser bug, found and patched
+
+**A again (`gda-locate-compare` v2, with the guard): two more stalls**, at about 10 and 46
+minutes of serving. The guard restarted the server both times (3 minutes each, the weights
+were cached) and the run finished all 180 episodes in 82 minutes; 64 episodes overlapped a
+stall and are left out of the score. What the guard recorded (`server_failure_N.json`,
+`monitor.jsonl`):
+
+- not memory: 160 of 189 GB free, nothing killed, no kernel messages;
+- the server process alive, but its health check failing from the first minute of the stall;
+  load about 1 (one core busy, the GPUs idle);
+- free memory falling steadily during the stall (167 -> 160 GB in 8 minutes), flat otherwise.
+
+One core spinning in the API server while its memory grows points at an endless loop in
+Python code that runs for every reply. **Cause:** vLLM 0.19.1's Gemma 4 tool-call parser
+(`vllm/tool_parsers/gemma4_tool_parser.py`, `_parse_gemma4_array`) never moves past a `]`
+that ends an unquoted array element early, and appends an empty item forever. A tool call such
+as `args:[locate, Dict[str, Any]]` or `args:[<|"|>run<|"|>, <|"|>-c<|"|>, print(a[0])]` is
+enough; checked on the wheel's own code (both loop until killed; quoted elements parse fine).
+The parser runs inside the API server, so one such call stops every request at once. Our
+locate bundles pass `run_skill_script` an `args` list, and Python names with brackets are
+common there; `locate_shell` passes one command string and cannot trigger it.
+
+- **Rollouts:** the evaluation kernel now patches the installed parser to step over the stray
+  character and write `GDA_PARSER_STRAY` to the server log (counted at the end), so a run no
+  longer stalls and the calls that would have stalled it can be counted and penalised. The
+  guard stays, with faster detection (health check failing for 2 minutes) and up to 6
+  restarts. C (`gda-berth-rl1`) was pushed before the patch.
+- **Scoring:** the official scorer runs the same wheel, unpatched. A submitted agent whose
+  model writes such a call freezes the server for the rest of that run. Exposure: any tool
+  with an array argument - `run_skill_script` (skills), `get_code_subgraph(nodes)`. Our
+  submissions so far used string-only tools except `budget_fit` (`get_code_subgraph`). A
+  submission with skills must make the model quote every list element, or take one string.
+
+**A's result (116 scored episodes, 19 tasks with all three bundles, 6-minute cap):**
+
+| | `locate_shell` (grep) | `locate_graph` | `locate_trace` |
+|---|---|---|---|
+| Mean reward | 0.207 | 0.316 | 0.287 |
+| Final report written | 23 of 38 | 22 of 38 | 25 of 40 |
+| Mean reward when reported | 0.34 | 0.55 | 0.46 |
+| Changed function named | 8 | 13 | 13 |
+| Episodes cut by the 6-minute cap | 18 | 33 | 33 |
+
+Paired by task: graph - grep +0.11 (95% bootstrap interval +0.01 to +0.22); trace - grep +0.07
+(-0.07 to +0.21); trace - graph -0.04 (-0.17 to +0.09). The graph tools find the right function
+more often than grep under the same caps; the runtime tools add nothing measurable on top here.
+Caveats: only 19 tasks, and the 6-minute cap cut most graph and trace episodes (grep's are
+cheaper and finish), so the graph bundles are if anything understated.

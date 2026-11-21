@@ -141,6 +141,54 @@ subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--no-deps", "--fo
 INSTALL_SECONDS = round(time.time() - T0, 1)
 log(f"harness installed ({len(to_install)} wheels)")
 
+# vLLM 0.19.1's Gemma 4 tool-call parser loops forever, growing its memory, on an array
+# argument with an unquoted element that contains a bracket, e.g. args:[locate, Dict[str, Any]]
+# or args:[<|"|>run<|"|>, print(a[0])]: the element stops at the inner "]", and the loop never
+# moves past it. That blocks the API server for every request at once; it is what stopped
+# the server in pilot 3 and in gda-locate-compare (2026-11-21). The official scorer runs the
+# same wheel, so there such a call stalls the run. For our own rollouts the parser is patched
+# to step over the stray character, and each occurrence is written to the server log
+# (GDA_PARSER_STRAY) so that it can be counted and penalised.
+PARSER_PATCH = {
+    "old": """            while i < n and arr_str[i] not in (",", "]"):
+                i += 1
+            if partial and i >= n:
+                break
+            items.append(_parse_gemma4_value(arr_str[val_start:i]))""",
+    "new": """            while i < n and arr_str[i] not in (",", "]"):
+                i += 1
+            if i == val_start:  # GDA patch: a stray "]" here made this loop endless
+                import sys as _sys
+                print("GDA_PARSER_STRAY " + repr(arr_str[:200]), file=_sys.stderr, flush=True)
+                i += 1
+                continue
+            if partial and i >= n:
+                break
+            items.append(_parse_gemma4_value(arr_str[val_start:i]))""",
+}
+
+
+def patch_vllm_tool_parser() -> str:
+    import importlib.util
+
+    spec = importlib.util.find_spec("vllm")
+    if spec is None or not spec.submodule_search_locations:
+        return "vllm not installed"
+    path = Path(list(spec.submodule_search_locations)[0]) / "tool_parsers" / "gemma4_tool_parser.py"
+    if not path.is_file():
+        return f"not found: {path}"
+    text = path.read_text()
+    if "GDA patch" in text:
+        return "already patched"
+    if text.count(PARSER_PATCH["old"]) != 1:
+        return "pattern not found (vLLM changed?): NOT patched"
+    path.write_text(text.replace(PARSER_PATCH["old"], PARSER_PATCH["new"]))
+    return f"patched {path}"
+
+
+if MODE == "agent" and CONFIG.get("patch_tool_parser", True):
+    log(f"gemma4 tool parser: {patch_vllm_tool_parser()}")
+
 import importlib
 
 importlib.invalidate_caches()
@@ -465,7 +513,10 @@ def save_vllm_log_tail(suffix: str = "") -> None:
     """Keep the end of the server log and its error lines with the outputs."""
     try:
         lines = Path(VLLM_LOG["path"]).read_text(errors="replace").splitlines()
-        bad = [ln for ln in lines if re.search(r"error|exception|traceback|killed|out of memory|abort", ln, re.I)]
+        bad = [ln for ln in lines if re.search(r"error|exception|traceback|killed|out of memory|abort|GDA_PARSER_STRAY", ln, re.I)]
+        strays = sum("GDA_PARSER_STRAY" in ln for ln in lines)
+        if strays:
+            log(f"GDA_PARSER_STRAY seen {strays} times in the server log{suffix}")
         (OUT / f"vllm_tail{suffix}.log").write_text("\n".join(["# error lines", *bad[-200:], "# tail", *lines[-300:]]) + "\n")
     except Exception as exc:  # noqa: BLE001
         log(f"could not save the vLLM log: {exc}")
@@ -484,7 +535,8 @@ SERVER = {"obj": None, "restarts": 0, "failures": []}
 SERVER_OK = threading.Event()
 SERVER_OK.set()
 GUARD_STOP = threading.Event()
-MAX_RESTARTS = 2
+MAX_RESTARTS = 6
+HEALTH_FAIL_SECONDS = 120  # health check failing this long = hung server
 
 
 def _meminfo() -> dict:
@@ -580,8 +632,15 @@ def guard_server() -> None:
             append_jsonl(OUT / "monitor.jsonl", snap)
             if SERVER["restarts"] >= MAX_RESTARTS or not SERVER_OK.is_set():
                 continue
+            if snap["healthy"]:
+                SERVER["unhealthy_since"] = None
+            elif SERVER.get("unhealthy_since") is None:
+                SERVER["unhealthy_since"] = time.time()
             if not snap["server_alive"]:
                 restart_server(f"server process exited with code {snap['server_exit']}")
+            elif SERVER.get("unhealthy_since") and time.time() - SERVER["unhealthy_since"] > HEALTH_FAIL_SECONDS:
+                SERVER["unhealthy_since"] = None
+                restart_server(f"health check failing for over {HEALTH_FAIL_SECONDS} s")
             elif snap["since_reply_s"] and snap["since_reply_s"] > STALL_MINUTES * 60:
                 restart_server(f"no model reply for {snap['since_reply_s']} s (health check {'passes' if snap['healthy'] else 'fails'})")
         except Exception as exc:  # noqa: BLE001
