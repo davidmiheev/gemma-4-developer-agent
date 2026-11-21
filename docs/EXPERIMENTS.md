@@ -656,3 +656,31 @@ hit the 6-minute cap (pilot 2, 8 concurrent without LoRA: 29 of 65), and `locate
 scored 0.28 against 0.40 in pilot 2. The cap measures the server's load more than the policy,
 so RL rollouts from now on run with `--eval-override max_time_minutes=12` (the 10-call cap
 then binds, as intended).
+
+### TPU probe (`gda-tpu-probe`, finished by 2026-11-17)
+
+It left the queue after more than a day and ran in 3 minutes on TPU quota (5 minutes used of
+20 hours a week). What a Kaggle TPU session offers:
+
+| | |
+|---|---|
+| Hardware | TPU v5e-8: 8 chips x 16 GB = 128 GB of accelerator memory; 224 CPUs, 378 GB RAM |
+| Measured | 176 TFLOPS on one large bf16 matrix product |
+| Libraries | JAX 0.11, Flax 0.12.8, Optax, Orbax, Keras 3.15 / keras-hub 0.32, torch_xla 2.8 |
+| Internet | yes |
+| Gemma code | Google's `gemma` library (4.1.0, pip-installable there) has `Gemma4_31B` and `LoRA` |
+| Weights | Kaggle model `google/gemma-4/flax/gemma-4-31b-it`, 107.8 GiB (standard, not QAT) |
+
+So 31B LoRA training on the free TPU quota is possible in principle: weights in bf16 are about
+62 GB, leaving room for activations across 8 chips. It needs a JAX training loop with our
+packed, weighted data, and a converter from the `gemma` library's LoRA parameters to the PEFT
+layout vLLM loads; and the adapter would be trained on the standard weights but served on the
+QAT checkpoint. About a day of work with real risk; put off (user's decision, 2026-11-18)
+while Colab units last (47.55 left).
+
+### 2026-11-21: Kaggle tooling note
+
+A queued kernel version cannot be cancelled from here: the Kaggle CLI has no cancel command,
+and the API's `cancel-session` needs a session id that neither the CLI, the SDK's status call
+nor the MCP tools return. Decide a kernel's settings before pushing it; a second push queues
+a second run rather than replacing the first (not verified, but assume it).

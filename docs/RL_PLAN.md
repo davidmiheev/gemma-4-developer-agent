@@ -86,8 +86,19 @@ gda locate-score results/gda-locate-compare --per-run
 gda locate-score results/gda-berth-rl1 --gold data/gold_locations_berth.json --out results/gda-berth-rl1/advantages.jsonl
 ```
 
+**Status (01:55 UTC).** B finished: `rl_r0` made no measurable difference, and nearly every
+episode hit the 6-minute cap (docs/EXPERIMENTS.md, 2026-11-21). A's first try was lost to a
+server stall 90 s in; it was pushed again with the new server guard but still with the
+6-minute cap (a queued kernel cannot be cancelled with the tools here), so its comparison
+will be skewed by cut-off episodes. C was pushed without waiting for A, since A can no longer
+fairly pick its bundle: `locate_trace`, the planned default, with a 12-minute episode cap.
+
 Notes:
 
+- **Which runs are training data.** Only C. A and B run on the 30 dev tasks, which are kept
+  for evaluation so that an adapter is never measured on tasks it was trained on, and their
+  episodes are mostly cut off by the 6-minute cap. C's 4 runs per task give each run a
+  baseline of its own task's other runs.
 - **Evaluation tasks.** The 30 dev tasks all change an existing function and none of them
   is among the 17 tasks `rl_r0` was trained on, so B measures transfer to new tasks.
 - **A and B share no server.** B serves with LoRA switched on, which slowed v1 by about half;
@@ -96,7 +107,11 @@ Notes:
   and the empty patch on every task; the 19 whose reference failed are out of
   `splits/berth_rl.txt` (123 tasks in 19 repositories left, docs/EXPERIMENTS.md).
 - **After C:** build training records (`training/from_calls.py convert`, tokenizer from the
-  Kaggle model cache), train `rl_r1` on Colab (docs/COLAB.md), evaluate on dev like B.
+  Kaggle model cache), train `rl_r1` on Colab (docs/COLAB.md; ask first), evaluate on dev
+  like B but with `--eval-override max_time_minutes=12`, and repeat A with the same cap.
+- **Episode cap under load.** 6 minutes was set for 8 concurrent episodes without LoRA (half
+  the episodes still hit it). At 16, or with LoRA on, give 12 minutes; the 10-call cap is the
+  one meant to end an episode.
 - **Not planned:** a resolve-rate evaluation of `sft_v3` (30-minute episodes, about 4 quota
   hours for 18 tasks x 2 bundles). Worth it only if the quota is left over.
 
