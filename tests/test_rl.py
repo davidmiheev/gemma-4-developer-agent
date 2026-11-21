@@ -1,3 +1,4 @@
+from gda import rl
 from gda.rl import group_advantages
 
 
@@ -110,3 +111,12 @@ def test_cg_check_reports_only_new_problems(tmp_path):
         assert "m.py:5  undefined name 'y'" in out and "os" not in out
     (tmp_path / "m.py").write_text("def f(x:\n    return x\n")
     assert "syntax error" in check()
+
+
+def test_episodes_overlapping_a_server_failure_are_left_out():
+    failure = [{"last_reply_at": 100.0, "restarted_at": 600.0}]
+    assert rl.overlaps_server_failure({"started_at": 50.0, "ended_at": 410.0}, failure)
+    assert rl.overlaps_server_failure({"started_at": 300.0, "ended_at": 700.0}, failure)
+    assert not rl.overlaps_server_failure({"started_at": 10.0, "ended_at": 90.0}, failure)
+    assert not rl.overlaps_server_failure({"started_at": 610.0, "ended_at": 900.0}, failure)
+    assert not rl.overlaps_server_failure({"instance_id": "old kernel, no times"}, failure)

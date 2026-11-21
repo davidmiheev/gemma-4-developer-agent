@@ -451,7 +451,8 @@ def out_of_time() -> bool:
     A run on 2026-11-15 kept going for 30 minutes after the server stopped answering; every
     episode then waits for its own time cap and the quota is spent on nothing.
     """
-    if LAST_REPLY["at"] and (time.time() - LAST_REPLY["at"]) / 60.0 > STALL_MINUTES:
+    if (LAST_REPLY["at"] and (time.time() - LAST_REPLY["at"]) / 60.0 > STALL_MINUTES
+            and SERVER["restarts"] >= MAX_RESTARTS):
         if not LAST_REPLY["stalled"]:
             LAST_REPLY["stalled"] = True
             log(f"GDA_STALL no model reply for {STALL_MINUTES} min; skipping the remaining tasks")
@@ -460,14 +461,131 @@ def out_of_time() -> bool:
     return bool(limit) and (time.time() - T0) / 60.0 > float(limit)
 
 
-def save_vllm_log_tail() -> None:
+def save_vllm_log_tail(suffix: str = "") -> None:
     """Keep the end of the server log and its error lines with the outputs."""
     try:
         lines = Path(VLLM_LOG["path"]).read_text(errors="replace").splitlines()
         bad = [ln for ln in lines if re.search(r"error|exception|traceback|killed|out of memory|abort", ln, re.I)]
-        (OUT / "vllm_tail.log").write_text("\n".join(["# error lines", *bad[-200:], "# tail", *lines[-300:]]) + "\n")
+        (OUT / f"vllm_tail{suffix}.log").write_text("\n".join(["# error lines", *bad[-200:], "# tail", *lines[-300:]]) + "\n")
     except Exception as exc:  # noqa: BLE001
         log(f"could not save the vLLM log: {exc}")
+
+
+# --------------------------------------------------------------------------- server guard
+# The model server stopped answering twice in its first minutes (2026-11-15 at 8 concurrent
+# episodes, 2026-11-21 at 16): its log simply ends, with no error. The guard records host
+# memory and the server's state every 30 s (monitor.jsonl); when the server process has
+# exited, or no reply came for STALL_MINUTES, it saves what it can (server_failure_N.json,
+# vllm_tail_N.log), restarts the server and lets the episodes go on. New episodes wait while
+# it restarts; episodes that overlapped a failure are listed in run_meta.json
+# ("server_failures") so that scoring can leave them out.
+
+SERVER = {"obj": None, "restarts": 0, "failures": []}
+SERVER_OK = threading.Event()
+SERVER_OK.set()
+GUARD_STOP = threading.Event()
+MAX_RESTARTS = 2
+
+
+def _meminfo() -> dict:
+    info = {}
+    for line in Path("/proc/meminfo").read_text().splitlines():
+        key, value = line.split(":", 1)
+        info[key] = int(value.split()[0]) / 2**20
+    return {"total": round(info["MemTotal"], 1), "available": round(info["MemAvailable"], 1),
+            "swap_free": round(info.get("SwapFree", 0.0), 1)}  # fmt: skip
+
+
+def _top_rss(count: int = 8) -> list:
+    rows = []
+    for folder in Path("/proc").iterdir():
+        if not folder.name.isdigit():
+            continue
+        try:
+            rss = next(ln for ln in (folder / "status").read_text().splitlines() if ln.startswith("VmRSS"))
+            cmd = (folder / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")[:100]
+            rows.append([round(int(rss.split()[1]) / 2**20, 1), int(folder.name), cmd])
+        except Exception:  # noqa: BLE001  (processes come and go)
+            continue
+    return sorted(rows, reverse=True)[:count]
+
+
+def server_snapshot() -> dict:
+    srv = SERVER["obj"]
+    proc = getattr(srv, "process", None)
+    exit_code = None if proc is None else proc.poll()
+    return {
+        "t": round(time.time() - T0), "mem_gib": _meminfo(), "load1": round(os.getloadavg()[0], 1),
+        "server_alive": proc is not None and exit_code is None, "server_exit": exit_code,
+        "since_reply_s": round(time.time() - LAST_REPLY["at"]) if LAST_REPLY["at"] else None,
+        "healthy": bool(srv.is_healthy()) if srv is not None else None,
+    }
+
+
+def _kill_leftover_servers() -> None:
+    """vLLM's engine and worker processes can outlive their parent and keep the GPUs."""
+    for folder in Path("/proc").iterdir():
+        if not folder.name.isdigit() or int(folder.name) == os.getpid():
+            continue
+        try:
+            cmd = (folder / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
+        except Exception:  # noqa: BLE001
+            continue
+        if "vllm" in cmd.lower() and "eval_kernel" not in cmd:
+            try:
+                os.kill(int(folder.name), 9)
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def restart_server(reason: str) -> None:
+    srv = SERVER["obj"]
+    SERVER_OK.clear()
+    number = SERVER["restarts"] = SERVER["restarts"] + 1
+    snap = {**server_snapshot(), "reason": reason, "top_rss_gib": _top_rss()}
+    last_reply = LAST_REPLY["at"]
+    try:
+        snap["dmesg"] = subprocess.run(["dmesg", "-T"], capture_output=True, text=True, timeout=10, check=False).stdout.splitlines()[-40:]
+    except Exception as exc:  # noqa: BLE001
+        snap["dmesg"] = f"unavailable: {exc}"
+    log(f"GDA_RESTART {number}/{MAX_RESTARTS}: {reason}; " + json.dumps(
+        {k: snap[k] for k in ("mem_gib", "server_alive", "server_exit", "since_reply_s", "healthy")}))
+    write_json(OUT / f"server_failure_{number}.json", snap)
+    save_vllm_log_tail(f"_{number}")
+    LAST_REPLY["at"] = None
+    try:
+        srv.stop(timeout=30)
+    except Exception as exc:  # noqa: BLE001
+        log(f"server.stop failed: {exc}")
+    _kill_leftover_servers()
+    time.sleep(10)
+    begin = time.time()
+    try:
+        srv.start()
+        VLLM_LOG["path"] = srv.log_path
+        log(f"vLLM restarted in {round(time.time() - begin)}s")
+    except Exception as exc:  # noqa: BLE001
+        log(f"GDA_RESTART_FAILED {exc}")
+        SERVER["restarts"] = MAX_RESTARTS
+    SERVER["failures"].append({"last_reply_at": last_reply or begin, "restarted_at": time.time(), "reason": reason})
+    LAST_REPLY["at"] = time.time()
+    LAST_REPLY["stalled"] = False
+    SERVER_OK.set()
+
+
+def guard_server() -> None:
+    while not GUARD_STOP.wait(30):
+        try:
+            snap = server_snapshot()
+            append_jsonl(OUT / "monitor.jsonl", snap)
+            if SERVER["restarts"] >= MAX_RESTARTS or not SERVER_OK.is_set():
+                continue
+            if not snap["server_alive"]:
+                restart_server(f"server process exited with code {snap['server_exit']}")
+            elif snap["since_reply_s"] and snap["since_reply_s"] > STALL_MINUTES * 60:
+                restart_server(f"no model reply for {snap['since_reply_s']} s (health check {'passes' if snap['healthy'] else 'fails'})")
+        except Exception as exc:  # noqa: BLE001
+            log(f"guard_server: {exc}")
 
 
 # --------------------------------------------------------------------------- controls mode
@@ -676,6 +794,8 @@ def run_agents() -> None:
     startup_seconds = round(time.time() - start, 1)
     log(f"vLLM ready in {startup_seconds}s")
     VLLM_LOG["path"] = server.log_path
+    SERVER["obj"] = server
+    threading.Thread(target=guard_server, daemon=True).start()
     try:  # which sampling defaults does the server apply when a request omits them?
         server_log = Path(server.log_path).read_text(errors="replace")
         for line in server_log.splitlines():
@@ -709,6 +829,8 @@ def run_agents() -> None:
             lock = threading.Lock()
 
             async def run_job(index, task_id, name, evaluator, rep=rep, results=results):
+                while not SERVER_OK.is_set():  # the guard is restarting the model server
+                    await asyncio.sleep(5)
                 if out_of_time():
                     return
                 # Context variables are per asyncio task and are carried into asyncio.to_thread,
@@ -736,6 +858,7 @@ def run_agents() -> None:
                     row.update(resolved=False, exit_code=None, error=f"{type(exc).__name__}: {exc}", patch_chars=0)
                     log(traceback.format_exc()[-2000:])
                 row.update(
+                    started_at=round(begin, 1), ended_at=round(time.time(), 1),
                     total_seconds=round(time.time() - begin, 1),
                     agent_seconds=round(float(getattr(ctx, "agent_elapsed_seconds", 0.0) or 0.0), 1),
                     tool_calls=ctx.tool_calls_used, llm_calls=ctx.llm_calls_used,
@@ -774,6 +897,9 @@ def run_agents() -> None:
     except WallLimit:
         pass
     finally:
+        GUARD_STOP.set()
+        meta["server_restarts"] = SERVER["restarts"]
+        meta["server_failures"] = SERVER["failures"]
         save_vllm_log_tail()
         try:
             server.stop()

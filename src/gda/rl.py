@@ -133,15 +133,29 @@ def final_report(trace: dict[str, Any]) -> tuple[str, int, list[str]]:
     return report, len(tools), tools
 
 
+def overlaps_server_failure(run: dict[str, Any], failures: list[dict[str, Any]]) -> bool:
+    """True if the episode was running while the model server was down (last reply before the
+    failure until the restart). Runs without timestamps (older kernels) are kept."""
+    start, end = run.get("started_at"), run.get("ended_at")
+    if start is None or end is None:
+        return False
+    return any(start < f["restarted_at"] and end > f["last_reply_at"] for f in failures)
+
+
 def score_locate_runs(result_dirs: Iterable[str | Path], gold_path: str | Path) -> list[dict[str, Any]]:
     """One record per locate episode in ``results/<slug>`` directories, with its reward."""
     gold = json.loads(Path(gold_path).read_text(encoding="utf-8"))
     records = []
     for directory in map(Path, result_dirs):
+        meta_path = directory / "run_meta.json"
+        meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
+        failures = meta.get("server_failures") or []
         for line in (directory / "runs.jsonl").read_text(encoding="utf-8").splitlines():
             if not line.strip():
                 continue
             run = json.loads(line)
+            if overlaps_server_failure(run, failures):
+                continue  # the model server was down for part of the episode: not the policy's doing
             task = run["instance_id"]
             trace_path = (directory / "eval" / run["bundle"] / f"r{run.get('rep', 0)}" / "traces"
                           / f"trace_{task}.json")  # fmt: skip
