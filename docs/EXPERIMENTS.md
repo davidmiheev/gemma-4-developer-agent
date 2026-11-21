@@ -624,3 +624,35 @@ resolved 114:
 
 All 19 are out of `splits/berth_rl.txt`: 123 tasks in 19 repositories, 4 runs each for the
 first Berth RL round (`gda-berth-rl1`, docs/RL_PLAN.md).
+
+### 2026-11-21: Saturday runs - `rl_r0` against `locate_graph` (B), and a server stall (A)
+
+**A (`gda-locate-compare`, first try): lost.** The model server stopped answering about 90 s
+after it began serving (16 concurrent episodes); its log ends with no error, as in pilot 3.
+No sandbox code had run (only `locate`, `show`, `read_file`, `grep`). The kernel now has a
+server guard (`monitor.jsonl` every 30 s with host memory and the server's state; on an exit
+or an 8-minute silence it saves `server_failure_N.json` and the log tail, restarts the server
+up to twice and lets the run go on; `gda locate-score` leaves out episodes that overlapped a
+failure). A was pushed again with it.
+
+**B (`gda-locate-rl-r0`): the RL adapter makes no measurable difference.** 30 dev tasks (none
+trained on), 2 runs each, 16 concurrent episodes, one server with LoRA on for both bundles;
+no stall, 49 minutes of serving.
+
+| | `locate_graph` | `locate_graph` + `rl_r0` |
+|---|---|---|
+| Mean reward | 0.276 | 0.266 |
+| Final report written | 28 of 60 | 32 of 60 |
+| Mean reward when a report was written | 0.59 | 0.50 |
+| Changed function named | 17 | 16 (+2 under OTHER PLACES) |
+| Episodes cut by the 6-minute cap | 58 of 60 | 52 of 60 |
+
+Paired by task: difference -0.011, 95% bootstrap interval -0.15 to +0.12; the adapter is
+better on 15 tasks, worse on 10, level on 5. As its training check already suggested (no
+movement on held-out runs), 20 training runs do not change behaviour on new tasks.
+
+The run is also throughput-bound: with LoRA on and 16 concurrent episodes nearly every episode
+hit the 6-minute cap (pilot 2, 8 concurrent without LoRA: 29 of 65), and `locate_graph`
+scored 0.28 against 0.40 in pilot 2. The cap measures the server's load more than the policy,
+so RL rollouts from now on run with `--eval-override max_time_minutes=12` (the 10-call cap
+then binds, as intended).

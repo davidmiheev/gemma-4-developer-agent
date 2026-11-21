@@ -56,7 +56,7 @@ at 16 concurrent episodes (measured: 5.3 minutes at 8; 16 is untested, and A wil
 |---|---|---|---|---|---|---|
 | A | `gda-locate-compare` | `locate_shell`, `locate_graph`, `locate_trace` | dev (30), 2 runs | 180 | ~1.3 h | ~2.6 h |
 | B | `gda-locate-rl-r0` | `locate_graph`, `locate_graph_rl` + `rl_r0` | dev (30), 2 runs | 120 | ~1 h | ~2 h |
-| C | `gda-berth-rl1` | `locate_trace` (or the winner of A) | `berth_rl` (123), 4 runs | 492 | ~3 h | ~6 h |
+| C | `gda-berth-rl1` | `locate_trace` (or the winner of A) | `berth_rl` (123), 4 runs | 492 | ~5.5 h | ~11 h |
 
 ```bash
 gda kernel agent experiments/locate_shell experiments/locate_graph experiments/locate_trace \
@@ -73,7 +73,7 @@ gda kernel agent experiments/locate_graph experiments/locate_graph_rl --slug gda
 ```bash
 gda kernel agent experiments/locate_trace --slug gda-berth-rl1 --tasks-file splits/berth_rl.txt \
   --task-dataset jayp2005/berth-swe-tasks --accelerator l4x4 --repeats 4 \
-  --rollout-concurrency 16 --max-wall-minutes 300
+  --rollout-concurrency 16 --max-wall-minutes 400 --eval-override max_time_minutes=12
 ```
 
 Then `gda kernel fetch SLUG` and score:
