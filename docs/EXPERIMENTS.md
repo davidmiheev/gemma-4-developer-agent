@@ -734,3 +734,26 @@ Paired by task: graph - grep +0.11 (95% bootstrap interval +0.01 to +0.22); trac
 more often than grep under the same caps; the runtime tools add nothing measurable on top here.
 Caveats: only 19 tasks, and the 6-minute cap cut most graph and trace episodes (grep's are
 cheaper and finish), so the graph bundles are if anything understated.
+
+### 2026-11-21: C (`gda-berth-rl1`, first run) lost to the same parser loop
+
+Pushed at 02:40 UTC, before the parser patch. Serving began at 497 s; the server log ends 61 s
+later with one request running, and the health check fails from the next sample to the end.
+The run started 246 episodes (both finished runs of the 123 tasks; the wall limit stopped the
+other two) and every one ended at the 12-minute cap with 0 model calls and 0 tool calls.
+7.4 hours of wall time, about 14.8 quota hours, no training data.
+
+- **Same signature as A's stalls:** server process alive, load about 1, free memory falling
+  steadily from 167 to 12 GB (0.78 GB a minute; A: 0.88). The parser source of the v0.19.1 tag,
+  run here on `locate, Dict[str, Any]]`, loops and grows by 0.89 GB a minute; with our patch
+  it returns. The reply that triggered it is not in the outputs (the server never returned
+  it). An episode's first call is `locate` with words from the issue, which often carry
+  brackets, so the first minute of a run is the most exposed.
+- **Why the guard did nothing:** that version restarted only on a server exit or on silence
+  counted from the last reply, and there had been no reply. The health-check rule (2 minutes)
+  came with the parser patch, after C was pushed.
+- **Kernel changes:** silence now counts from the moment the server is ready, so a run with
+  no first reply is restarted and, when the restarts run out, stopped; and an agent run exits
+  at once if the parser could not be patched.
+- **Again:** version 2 of `gda-berth-rl1`, pushed 22:09 UTC: same bundle and caps, 2 runs per
+  task (246 episodes), `--max-wall-minutes 180`.

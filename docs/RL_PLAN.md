@@ -98,6 +98,13 @@ tool-parser bug (docs/EXPERIMENTS.md, 2026-11-21). Kernels pushed from now on pa
 tools beat grep (+0.11 mean reward, paired). C runs unpatched with at most 2 restarts, so it
 may stop early; if it does, push the remaining tasks again with the patched kernel.
 
+**Status (22:10 UTC).** C produced nothing: the unpatched server hung on its first reply, the
+guard of that version never restarted it, and all 246 episodes it started (2 of 4 runs) ended
+at the 12-minute cap with no model call (docs/EXPERIMENTS.md, 2026-11-21). It ran 7.4 hours,
+about 14.8 quota hours. C is pushed again as version 2 of `gda-berth-rl1` on the patched
+kernel, with 2 runs per task and `--max-wall-minutes 180`, because 4 runs no longer fit this
+week's quota (about 7 hours left by our own count; Kaggle's page has the real figure).
+
 Notes:
 
 - **Which runs are training data.** Only C. A and B run on the 30 dev tasks, which are kept

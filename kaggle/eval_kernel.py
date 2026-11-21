@@ -187,7 +187,10 @@ def patch_vllm_tool_parser() -> str:
 
 
 if MODE == "agent" and CONFIG.get("patch_tool_parser", True):
-    log(f"gemma4 tool parser: {patch_vllm_tool_parser()}")
+    PARSER_STATE = patch_vllm_tool_parser()
+    log(f"gemma4 tool parser: {PARSER_STATE}")
+    if not PARSER_STATE.startswith(("patched", "already patched")):
+        raise SystemExit("tool parser not patched: the server would stall on the first bracketed array argument")
 
 import importlib
 
@@ -854,6 +857,7 @@ def run_agents() -> None:
     log(f"vLLM ready in {startup_seconds}s")
     VLLM_LOG["path"] = server.log_path
     SERVER["obj"] = server
+    LAST_REPLY["at"] = time.time()  # silence counts from here: gda-berth-rl1 never got a first reply
     threading.Thread(target=guard_server, daemon=True).start()
     try:  # which sampling defaults does the server apply when a request omits them?
         server_log = Path(server.log_path).read_text(errors="replace")
