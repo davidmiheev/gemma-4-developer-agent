@@ -105,6 +105,11 @@ about 14.8 quota hours. C is pushed again as version 2 of `gda-berth-rl1` on the
 kernel, with 2 runs per task and `--max-wall-minutes 180`, because 4 runs no longer fit this
 week's quota (about 7 hours left by our own count; Kaggle's page has the real figure).
 
+**Status (2026-11-22, 11:50 UTC).** C version 2 finished without a stall: 246 episodes, mean
+reward 0.589, 186 runs with a non-zero advantage (docs/EXPERIMENTS.md, 2026-11-22). About one
+quota hour is left until the reset on 2026-11-28, by our own count. Next: training records,
+then `rl_r1` on Colab (ask first).
+
 Notes:
 
 - **Which runs are training data.** Only C. A and B run on the 30 dev tasks, which are kept

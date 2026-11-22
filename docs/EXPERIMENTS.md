@@ -757,3 +757,27 @@ other two) and every one ended at the 12-minute cap with 0 model calls and 0 too
   at once if the parser could not be patched.
 - **Again:** version 2 of `gda-berth-rl1`, pushed 22:09 UTC: same bundle and caps, 2 runs per
   task (246 episodes), `--max-wall-minutes 180`.
+
+### 2026-11-22: C again (`gda-berth-rl1` version 2) - 246 Berth locate episodes, no stall
+
+Patched kernel, `locate_trace`, 123 tasks x 2 runs, 16 concurrent, 12-minute and 10-call caps.
+All 246 episodes ran with model calls; 0 server restarts; 3.1 hours of wall time (about 6.2
+quota hours). The parser patch stepped over a stray character 199 times (`GDA_PARSER_STRAY`
+lines in the server log), each of which would have frozen the unpatched server.
+
+| | `locate_trace` on Berth |
+|---|---|
+| Mean reward | 0.589 |
+| Changed function named | 165 of 246 (+4 under OTHER PLACES) |
+| File only | 31 (+1 under OTHER PLACES) |
+| Miss / no report | 24 / 21 |
+| Mean tool calls | 8.9 |
+| Ended by the 12-minute cap / the 10-call cap | 125 / 48 |
+| Tasks whose two runs differ in reward | 93 of 123 |
+
+`results/gda-berth-rl1/advantages.jsonl` holds the 186 runs with a non-zero advantage, the
+input for `training/from_calls.py`. Not comparable with the dev numbers (0.28 to 0.40): Berth's
+key gives function credit for naming the class (docs/RL_PLAN.md, caveats) and the caps differ.
+Half the episodes still end at the time cap, so the server is the limit at 16 concurrent
+even with 12 minutes. Two runs per task is the weak baseline the plan warns about.
+
