@@ -1096,6 +1096,17 @@ def arguments(argv: list[str]) -> list[str]:
     return words
 
 
+def fix_role() -> int:
+    """In a bundle whose agent also edits, ``cg_role.txt`` beside this script holds ``fix N``:
+    from the N-th call on, the note tells the agent to edit instead of to write a report."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "cg_role.txt"), encoding="utf-8") as handle:
+            role, _, count = handle.read().strip().partition(" ")
+        return int(count) if role == "fix" else 0
+    except (OSError, ValueError):
+        return 0
+
+
 def call_note(root: str) -> str:
     """Count the calls of this episode in a temp file and remind the caller of the budget.
 
@@ -1103,6 +1114,9 @@ def call_note(root: str) -> str:
     final turn, so the script says when it is time to stop (CG_CALLS, default 6).
     """
     budget = int(os.environ.get("CG_CALLS", "6"))
+    fix_after = fix_role()
+    if fix_after:
+        budget = fix_after
     if budget <= 0:
         return ""
     path = os.path.join(tempfile.gettempdir(), "cg_calls_" + hashlib.sha1(root.encode()).hexdigest()[:10])
@@ -1119,6 +1133,8 @@ def call_note(root: str) -> str:
             handle.write(str(used))
     except OSError:
         return ""
+    if fix_after:
+        return f"[cg call {used}: enough searching. Edit the source file now with edit_file.]" if used >= budget else ""
     if used >= budget:
         return f"[cg call {used}: your tool calls are used up. Write the report now; do not call a tool again.]"
     if used >= budget - 2:

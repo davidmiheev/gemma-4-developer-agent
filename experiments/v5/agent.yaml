@@ -1,0 +1,14 @@
+# v5: Budget-Fit's prompt, pacing and budget (first edit at call 15, against call 24 for v3)
+# plus v3's rules against "right file, wrong fix" and inline checks instead of scratch files.
+# The three built-in graph tools are not declared: Budget-Fit forbids them and never called them.
+name: swe_agent
+model: gemma-4-31b-it-qat-w4a16-ct
+instruction: !include prompts/system.md
+tools:
+  - run_command
+  - read_file
+  - edit_file
+  - write_file
+  - get_status
+  - submit_patch
+generate_content_config: !include configs/sampling.yaml

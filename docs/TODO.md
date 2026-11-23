@@ -77,6 +77,9 @@ Order agreed with David on 2026-11-11: graph tools, limits, skill content, recip
 - [ ] Sampling check in the next GPU run: the kernel now logs which default sampling the
       server applies and every parameter the client sends (is `top_k` forwarded or dropped?)
 - [ ] Skills on the scorer: one submission that uses a skill script, to confirm it runs there
+      (`experiments/v5_cg`, prepared 2026-11-23)
+- [ ] Submit `experiments/v5` (Budget-Fit pacing + v3 fix rules), then `experiments/v5_cg`,
+      one a day after 58787925 has scored; compare with 0.17 and with each other
 - [x] `experiments/two_stage`: locator (cannot edit) then fixer; compiles officially
 - [ ] Run `two_stage` against Budget-Fit and v3 on unseen dev tasks
 - [ ] Temperature 1.0 with top-k 64 (Google's default) against 0.2 on the same prompt

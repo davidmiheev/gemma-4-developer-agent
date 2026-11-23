@@ -803,3 +803,31 @@ rule 4). Balance 46.39 units on 2026-11-23.
 The evaluation bundle is ready: `experiments/locate_trace_rl` (`locate_trace` with a
 zero-effect placeholder adapter `rl_r1`, to be replaced with
 `--adapter-from rl_r1=dataset/gda-adapters:rl_r1`).
+
+### 2026-11-23: candidates to check on the leaderboard (no GPU quota spent)
+
+Not run anywhere yet: Colab grants no GPU and the Kaggle hours are kept for `rl_r1`, so David
+chose to check these by submission, one a day. The public score rests on about 58 tasks, so one
+task is 0.017 and a difference under about 3 tasks (0.05) between two submissions is noise.
+
+- **`experiments/v5`**: Budget-Fit's prompt, pacing and budget (8 min, 28 calls) plus v3's rules
+  against "right file, wrong fix" and inline checks instead of scratch files. Budget-Fit is the
+  base because it makes its first edit at call 15 and v3 at call 24-25 with the same "edit by
+  call 12" wording. The three built-in graph tools are not declared. Compare with 0.17.
+- **`experiments/v5_cg`**: `v5` with the `cg` script as the first locating step. Also the first
+  skill on the scorer. `cg.py` reads `cg_role.txt` (`fix 4`) beside it and, from its fourth call
+  on, tells the agent to edit instead of to write a report. Compare with `v5`.
+- **A scratch file in the patch does not fail a task by itself** (hidden tests run on top of
+  the diff; test files are stripped). What costs solves is the calls spent on it, so "no scratch
+  files" is part of the pacing change, not a separate candidate.
+- **One string instead of a list does not make a skill call safe on the scorer.** On the parser
+  source of vLLM 0.19.1: `args:["locate Dict[str, Any]"]` (plain quotes) and
+  `args:[show items[0]]` (no quotes) loop forever exactly like the list form; only Gemma's own
+  quote token protects a bracket. All 211 `GDA_PARSER_STRAY` lines kept from `gda-berth-rl1`
+  were `run -c` with Python code in plain quotes. So `v5_cg` names no cg command that takes code
+  or a traceback (`run`, `trace`), forbids square brackets in `args`, and declares no built-in
+  tool with a list argument. The risk is lowered, not removed: one bracket in a wrongly quoted
+  argument still freezes the scorer's server for the rest of the run.
+- **Submission 58787925 caveat:** Budget-Fit's prompt tells the model not to use the three
+  graph tools, which is what `rl_r0` was trained on; that submission tests adapter serving more
+  than the adapter's effect.
