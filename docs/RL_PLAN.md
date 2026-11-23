@@ -110,6 +110,20 @@ reward 0.589, 186 runs with a non-zero advantage (docs/EXPERIMENTS.md, 2026-11-2
 quota hour is left until the reset on 2026-11-28, by our own count. Next: training records,
 then `rl_r1` on Colab (ask first).
 
+**Status (2026-11-23).** Training records are built (`data/rl_round1.jsonl`, 186 runs) and the
+job (`colab/rl_r1.sh`) and the evaluation bundle (`experiments/locate_trace_rl`) are ready, but
+`rl_r1` is not trained: Colab granted no GPU in 8.5 hours of requests on 2026-11-22
+(docs/EXPERIMENTS.md). 3.5 Kaggle quota hours were left on 2026-11-22 (David's figure). Once
+a G4 is granted: train, check `loss_by_advantage_sign`, upload to `gda-adapters`, then (120
+episodes, at most about 3.4 quota hours)
+
+```bash
+gda kernel agent experiments/locate_trace experiments/locate_trace_rl --slug gda-locate-rl-r1 \
+  --tasks-file splits/dev.txt --accelerator l4x4 --repeats 2 --rollout-concurrency 16 \
+  --max-wall-minutes 95 --eval-override max_time_minutes=12 \
+  --adapter-from rl_r1=dataset/gda-adapters:rl_r1
+```
+
 Notes:
 
 - **Which runs are training data.** Only C. A and B run on the 30 dev tasks, which are kept

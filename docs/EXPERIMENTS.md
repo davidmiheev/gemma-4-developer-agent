@@ -781,3 +781,24 @@ key gives function credit for naming the class (docs/RL_PLAN.md, caveats) and th
 Half the episodes still end at the time cap, so the server is the limit at 16 concurrent
 even with 12 minutes. Two runs per task is the weak baseline the plan warns about.
 
+### 2026-11-22: training records for `rl_r1` built; Colab granted no GPU
+
+`training/from_calls.py convert` on the 186 scored runs (tokenizer of
+`google/gemma-4-31B-it-qat-q4_0-unquantized`): 186 trajectories, 2,260 steps, none dropped as
+malformed, 84 steps shared by both runs of a task (context only). `data/rl_round1.jsonl`,
+122 MB, not committed.
+
+With `--reweight global --min-weight 0.1 --holdout-share 0.2`: 106 training runs (312 packed
+sequences, 3.25 M tokens, about 2.2 hours a pass on a G4 at 416 tokens/s, about 26 units with
+the download) and 24 held-out runs (71 sequences). The reward differences are mostly small:
+the median absolute weight is 0.17 on a scale clipped at 2; `--min-weight 0.5` would leave
+36 training runs and 1.0 M tokens. Job script: `colab/rl_r1.sh` (one pass, 170-minute limit).
+
+**Not trained.** From 12:00 to 20:30 UTC, 14 requests for a G4 and one for an L4 all ended
+with "Bad Gateway" after a 4-minute wait on each attempt (98 and 7 attempts), while a CPU runtime
+was granted in 3 seconds: sign-in and the tool work, GPU assignment did not (docs/COLAB.md,
+rule 4). Balance 46.39 units on 2026-11-23.
+
+The evaluation bundle is ready: `experiments/locate_trace_rl` (`locate_trace` with a
+zero-effect placeholder adapter `rl_r1`, to be replaced with
+`--adapter-from rl_r1=dataset/gda-adapters:rl_r1`).

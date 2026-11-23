@@ -66,6 +66,12 @@ transformers 5.22 and peft 0.21 preinstalled, and have open internet.
    a 5-minute read timeout so the tool retries on its own, after checking whether the first
    request was granted. `up` waits up to 25 minutes
    (`COLAB_CLI_REQUEST_TIMEOUT`); after a failure check `list` before sending another.
+   On 2026-11-22 no GPU was granted at all: 14 G4 requests and one L4 request over 8.5 hours
+   each got "Bad Gateway" after 4 minutes on every attempt, while a CPU runtime came in 3
+   seconds. A CPU request is the quick test of whether sign-in and the tool still work.
+   On a machine without the tool: `pip install google-colab-cli` into a virtual environment
+   and set `COLAB=/path/to/venv/bin/colab` (0.7.5 was used that day; the first command prints a
+   Google sign-in link and waits for the code).
 5. **No credentials on the runtime.** Kaggle and Hugging Face tokens stay on this machine.
    Consequences:
    - Gemma 4 checkpoints are not gated: `hf download google/gemma-4-31B-it-qat-q4_0-unquantized`

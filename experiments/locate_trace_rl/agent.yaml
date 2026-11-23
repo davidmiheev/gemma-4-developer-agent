@@ -1,0 +1,15 @@
+# locate_trace plus an adapter: the bundle that measures an RL adapter against locate_trace.
+# The files under adapters/rl_r1 are a zero-effect placeholder; the evaluation kernel swaps in
+# trained weights with --adapter-from rl_r1=dataset/gda-adapters:rl_r1 (docs/RL_PLAN.md).
+name: locator
+model: gemma-4-31b-it-qat-w4a16-ct
+adapter: rl_r1
+instruction: !include prompts/system.md
+tools:
+  - read_file
+  - get_code_neighbors
+  - search_similar_code
+  - get_code_subgraph
+skills:
+  - skills/cg
+generate_content_config: !include configs/sampling.yaml
