@@ -109,8 +109,8 @@ spend quota carefully; David looks for more compute if Kaggle runs out.
 - [ ] Rollout collection on `train` (65 tasks), 4-8 samples per task at temperature 1.0
 - [ ] First adapter (whichever method passed the feasibility check); paired evaluation on
       `holdout` against the untuned agent
-- [ ] One scorer submission with an adapter to prove loading there: `experiments/budget_fit_rl`
-      with `rl_r0` submitted 2026-11-23 (ref 58787925), score pending
+- [x] One scorer submission with an adapter to prove loading there: `experiments/budget_fit_rl`
+      with `rl_r0` (ref 58787925) scored 0.17, level with Budget-Fit without an adapter
 - [ ] More training tasks from other permissively licensed repositories
 - [ ] Go/no-go: adapter in a final only with a paired win on the holdout and no runtime increase
 
