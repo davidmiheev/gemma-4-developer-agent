@@ -78,7 +78,7 @@ Order agreed with David on 2026-11-11: graph tools, limits, skill content, recip
       server applies and every parameter the client sends (is `top_k` forwarded or dropped?)
 - [ ] Skills on the scorer: one submission that uses a skill script, to confirm it runs there
       (`experiments/v5_cg`, prepared 2026-11-23)
-- [ ] Submit `experiments/v5` (Budget-Fit pacing + v3 fix rules), then `experiments/v5_cg`,
+- [ ] Submit `experiments/v5` (Budget-Fit pacing + v3 fix rules; submitted 2026-11-25, ref 58908136), then `experiments/v5_cg`,
       one a day after 58787925 has scored; compare with 0.17 and with each other
 - [x] `experiments/two_stage`: locator (cannot edit) then fixer; compiles officially
 - [ ] Run `two_stage` against Budget-Fit and v3 on unseen dev tasks
