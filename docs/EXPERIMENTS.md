@@ -833,3 +833,22 @@ task is 0.017 and a difference under about 3 tasks (0.05) between two submission
 - **Submission 58787925 caveat:** Budget-Fit's prompt tells the model not to use the three
   graph tools, which is what `rl_r0` was trained on; that submission tests adapter serving more
   than the adapter's effect.
+
+### 2026-11-27: round-1 training data restored; Kaggle training preflight passed
+
+The fresh checkout had neither `data/` nor `results/`. Restored without GPU quota:
+
+- fetched `gda-berth-rl1` (129 MB of raw calls) and rebuilt `data/gold_locations_berth.json`
+  from `jayp2005/berth-swe-tasks`;
+- `gda locate-score` reproduced round 1 exactly: 246 episodes, mean reward 0.589, 186 runs
+  with a non-zero advantage;
+- `training/from_calls.py convert` reproduced `data/rl_round1.jsonl`: 186 trajectories,
+  2,260 steps, 0 malformed, 84 shared steps (117 MB);
+- uploaded it as a new private `gda-rl-data` dataset version beside `rl_locate_round0.jsonl`;
+- `gda-train-rl-preflight` (CPU, free) passed: the training kernel sees the 58.3 GiB bf16
+  checkpoint, the updated dataset, working LoRA targets/imports, and reads the data
+  (575 packed sequences, 5.91M tokens before filtering).
+
+`training/from_calls.py` now groups records by bundle and task rather than kernel, bundle and
+task, so round 1 and later rounds of the same locate bundle are pooled when `--reweight global`
+computes reward baselines.
