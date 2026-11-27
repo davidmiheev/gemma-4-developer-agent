@@ -124,6 +124,21 @@ gda kernel agent experiments/locate_trace experiments/locate_trace_rl --slug gda
   --adapter-from rl_r1=dataset/gda-adapters:rl_r1
 ```
 
+**Status (2026-11-27).** David chose to spend the post-reset Kaggle quota on training, not on
+adapter evaluation. Before the reset, the remaining current-week quota goes to a smaller
+four-run rollout round, `gda-berth-rl-prereset`: `locate_trace` on
+`splits/berth_rl_prereset24.txt` (24 tasks spanning all 19 repositories), 4 runs per task,
+16 concurrent episodes, 12-minute episode cap, 100-minute wall cap. Expected cost is about
+2.7 quota hours at round 1's measured throughput, at most about 3.3 if the wall cap is
+reached. Four runs per task give a stronger within-task baseline than round 1's two runs.
+
+```bash
+gda kernel agent experiments/locate_trace --slug gda-berth-rl-prereset \
+  --tasks-file splits/berth_rl_prereset24.txt --task-dataset jayp2005/berth-swe-tasks \
+  --accelerator l4x4 --owner davidmiheev --repeats 4 --rollout-concurrency 16 \
+  --max-wall-minutes 100 --eval-override max_time_minutes=12
+```
+
 Notes:
 
 - **Which runs are training data.** Only C. A and B run on the 30 dev tasks, which are kept

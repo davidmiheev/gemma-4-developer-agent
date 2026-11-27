@@ -1,0 +1,28 @@
+# 24-task pre-reset Berth subset for a small 4-run locate rollout.
+# Selection: first task of each of the 19 repositories, plus the second task of
+# the five largest repositories (12 tasks each), deterministic from berth_rl.txt.
+# Created 2026-11-27 for gda-berth-rl-prereset.
+starlette_3720
+arrow_1218
+markdown-it-py_391
+typer_1788
+structlog_739
+tenacity_603
+boltons_440
+marshmallow_2799
+more-itertools_1062
+click_2816
+werkzeug_3006
+pydantic-settings_1036
+packaging_1024
+pyparsing_635
+pluggy_632
+attrs_1428
+cattrs_668
+tomlkit_471
+cachetools_436
+click_2846
+more-itertools_1135
+packaging_1146
+tomlkit_477
+werkzeug_3008
