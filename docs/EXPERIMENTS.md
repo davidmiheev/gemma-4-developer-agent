@@ -852,3 +852,7 @@ The fresh checkout had neither `data/` nor `results/`. Restored without GPU quot
 `training/from_calls.py` now groups records by bundle and task rather than kernel, bundle and
 task, so round 1 and later rounds of the same locate bundle are pooled when `--reweight global`
 computes reward baselines.
+
+`gda-compile-finals` (CPU, free) passed the official validator and compiler for both
+`experiments/v5_cg` (the skill appears as `SkillToolset`) and `experiments/two_stage`
+(SequentialAgent with locator output key `location` and the fixer tool set).
