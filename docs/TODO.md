@@ -78,8 +78,9 @@ Order agreed with David on 2026-11-11: graph tools, limits, skill content, recip
       server applies and every parameter the client sends (is `top_k` forwarded or dropped?)
 - [ ] Skills on the scorer: one submission that uses a skill script, to confirm it runs there
       (`experiments/v5_cg`, prepared 2026-11-23)
-- [ ] Submit `experiments/v5_cg` next; `experiments/v5` scored 0.15 on 2026-11-27 (ref 58908136),
-      within noise of 0.17. Compare `v5_cg` with both when it scores
+- [x] Submit `experiments/v5_cg` (submitted 2026-11-27, ref 58991983)
+- [ ] When `v5_cg` scores, compare it with `v5` (0.15, ref 58908136) and the 0.17 references;
+      differences under about 0.05 are noise
 - [x] `experiments/two_stage`: locator (cannot edit) then fixer; compiles officially
 - [ ] Run `two_stage` against Budget-Fit and v3 on unseen dev tasks
 - [ ] Temperature 1.0 with top-k 64 (Google's default) against 0.2 on the same prompt
