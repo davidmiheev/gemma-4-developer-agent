@@ -152,7 +152,7 @@ def convert(advantages_path: str, tokenizer, out_path: str) -> dict[str, Any]:
             records.append({
                 "id": f"{run['source']}/{run['bundle']}/r{run['rep']}/{run['task']}",
                 "task_id": run["task"], "repository": run["task"].rsplit("_", 1)[0],
-                "group": f"{run['source']}/{run['bundle']}/{run['task']}",
+                "group": f"{run['bundle']}/{run['task']}",
                 "weight": run["advantage"], "reward": run["reward"], "sft_examples": examples,
             })  # fmt: skip
     groups: dict[str, list] = {}
