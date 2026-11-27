@@ -856,3 +856,40 @@ computes reward baselines.
 `gda-compile-finals` (CPU, free) passed the official validator and compiler for both
 `experiments/v5_cg` (the skill appears as `SkillToolset`) and `experiments/two_stage`
 (SequentialAgent with locator output key `location` and the fixer tool set).
+
+### 2026-11-27: pre-reset Berth round 2 (`gda-berth-rl-prereset`) and combined RL data
+
+`locate_trace` on `splits/berth_rl_prereset24.txt`: 24 tasks x 4 runs, 16 concurrent episodes,
+12-minute episode cap. All 96 episodes ran; 0 server restarts; wall time 91 minutes, about 3.0
+quota hours. The parser patch stepped over a stray character 34 times.
+
+| | Round 2 |
+|---|---|
+| Mean reward | 0.598 |
+| Changed function named | 67 of 96 |
+| File only | 16 |
+| Miss / no report | 8 / 5 |
+| Mean tool calls | 9.3 |
+| Tasks with reward spread | 22 of 24 |
+
+Scoring round 1 and round 2 together gives 342 episodes on 123 tasks, mean reward 0.592; 287
+runs have a non-zero advantage when overlapping tasks are baselined against all of their runs.
+`training/from_calls.py convert` produced `data/rl_locate_rounds1_2.jsonl`: 287 trajectories,
+3,508 steps, none malformed, 88 shared leading steps (183 MB). Uploaded to private dataset
+`gda-rl-data` together with round 0 and round 1.
+
+Projected cost of one 16k-token training pass on L4x4 at the measured 65 tokens/s, after the
+0.2 task holdout:
+
+| `--min-weight` | Training trajectories | Training tasks | Sequences | Tokens | Wall / quota hours |
+| --- | --- | --- | --- | --- | --- |
+| 0.3 | 79 | 30 | 234 | 2.48M | 10.6 / 21.2 |
+| 0.4 | 73 | 27 | 216 | 2.28M | 9.8 / 19.5 |
+| 0.5 | 61 | 22 | 180 | 1.92M | 8.2 / 16.4 |
+| 0.7 | 51 | 20 | 146 | 1.56M | 6.7 / 13.3 |
+
+Chosen for the first post-reset run: `--min-weight 0.5`, because it leaves room for model
+loading and the before/after loss checks inside one kernel session with margin. The prepared
+(not pushed) kernel is `gda-train-rl-rounds12`: one epoch, rank 16, lr 1e-4, gradient
+accumulation 4, `--negative-scale 0.3`, `--eval-sequences 4`, `--sign-sequences 3`,
+`--max-minutes 600`.
