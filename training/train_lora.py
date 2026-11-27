@@ -299,6 +299,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="trajectories taken from each data file after the first (0 = all)")
     ap.add_argument("--eval-sequences", type=int, default=8,
                     help="held-out sequences scored before and after (each costs a forward pass)")  # fmt: skip
+    ap.add_argument("--sign-sequences", type=int, default=6,
+                    help="clearest sequences per advantage sign in the before/after check")
     ap.add_argument("--save-every", type=int, default=0,
                     help="also save the adapter every N optimizer steps, so a crash loses little")
     ap.add_argument("--gpu-headroom-gib", type=float, default=5.0,
@@ -512,13 +514,15 @@ def main(argv: list[str] | None = None) -> int:
         callbacks=[Deadline(args.max_minutes or 1e9)],
     )
     before = trainer.evaluate()["eval_loss"] if valid_seqs else None
-    signs = {"train_before": by_sign(model, train_seqs, vocab), "heldout_before": by_sign(model, valid_seqs, vocab)}
+    signs = {"train_before": by_sign(model, train_seqs, vocab, args.sign_sequences),
+             "heldout_before": by_sign(model, valid_seqs, vocab, args.sign_sequences)}  # fmt: skip
     print(json.dumps({"by_sign_before": signs}), flush=True)
     start = time.time()
     result = trainer.train()
     seconds = time.time() - start
     after = trainer.evaluate()["eval_loss"] if valid_seqs else None
-    signs.update(train_after=by_sign(model, train_seqs, vocab), heldout_after=by_sign(model, valid_seqs, vocab))
+    signs.update(train_after=by_sign(model, train_seqs, vocab, args.sign_sequences),
+                 heldout_after=by_sign(model, valid_seqs, vocab, args.sign_sequences))  # fmt: skip
     save_adapter()
     summary = {
         **info, "train_loss": result.training_loss, "eval_loss_before": before,
