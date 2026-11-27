@@ -139,6 +139,24 @@ gda kernel agent experiments/locate_trace --slug gda-berth-rl-prereset \
   --max-wall-minutes 100 --eval-override max_time_minutes=12
 ```
 
+Post-reset training procedure (David's 2026-11-27 decision: Kaggle quota goes to training,
+not adapter evaluation):
+
+1. Fetch `gda-berth-rl-prereset`, score it together with round 1 so overlapping tasks use all
+   runs as their baseline, convert the joint advantages with `training/from_calls.py`, and
+   upload the combined JSONL as a new `gda-rl-data` version.
+2. Choose the lowest `--min-weight` whose projected training pass fits about 8.5-9.5 wall
+   hours at the measured 65 tokens/s for 16k sequences on L4x4. Round 1 alone costs
+   10.9 quota-hours at `--min-weight 0.3` and 27.8 at 0.1, so the combined data will most
+   likely need 0.3 or more; use the measured token count, not a fixed threshold.
+3. Train one pass directly at 16,384 tokens in 4-bit (lengths and speeds are already measured;
+   do not spend quota benchmarking again), rank 16, lr 1e-4, gradient accumulation 4,
+   `--negative-scale 0.3`, `--holdout-share 0.2`. Use `--eval-sequences 4` and
+   `--sign-sequences 3` so the before/after checks cost minutes, not an hour, but still show
+   whether good-run loss falls and bad-run loss rises.
+4. Judge the adapter first by `loss_by_advantage_sign`; no Kaggle evaluation kernel is planned.
+   A leaderboard submission can still be used later if David wants scorer evidence.
+
 Notes:
 
 - **Which runs are training data.** Only C. A and B run on the 30 dev tasks, which are kept
