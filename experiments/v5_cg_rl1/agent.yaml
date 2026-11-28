@@ -1,0 +1,19 @@
+# v5_cg_rl1: v5_cg plus RL adapter rl_r1. v5_cg is v5 with the cg graph script as the first locating step (graph tools beat grep at
+# locating by +0.11 in gda-locate-compare). Written for the scorer's unpatched vLLM parser: the
+# prompt names no cg command that takes code (run, trace) and forbids square brackets in args,
+# and no built-in tool with a list argument is declared. skills/cg/scripts/cg_role.txt makes the
+# script tell the agent to edit from its fourth call on.
+name: swe_agent
+model: gemma-4-31b-it-qat-w4a16-ct
+adapter: rl_r1  # weights are copied from dataset gda-adapters:rl_r1 before packing; not committed
+instruction: !include prompts/system.md
+tools:
+  - run_command
+  - read_file
+  - edit_file
+  - write_file
+  - get_status
+  - submit_patch
+skills:
+  - skills/cg
+generate_content_config: !include configs/sampling.yaml

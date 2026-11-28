@@ -1,0 +1,19 @@
+name: swe_agent
+model: gemma-4-31b-it-qat-w4a16-ct
+# Budget-Fit prompt and tools plus the RL adapter rl_r1 (trained on combined locate rounds 1+2), at a
+# 5.3 minute cap so the worst case fits the 12 hour run limit even if serving the adapter is
+# slower. The adapter config is committed, but the 180 MB weights are not: copy
+# adapter_model.safetensors from dataset gda-adapters:rl_r1 before packing.
+adapter: rl_r1
+instruction: !include prompts/system.md
+tools:
+  - run_command
+  - read_file
+  - edit_file
+  - write_file
+  - get_status
+  - submit_patch
+  - get_code_neighbors
+  - search_similar_code
+  - get_code_subgraph
+generate_content_config: !include configs/sampling.yaml
