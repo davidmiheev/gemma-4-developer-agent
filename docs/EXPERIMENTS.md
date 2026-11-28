@@ -15,7 +15,7 @@ GPU quota: 30 h/week, L4x4 billed at 2x, so 15 L4x4-hours per week. Resets Satur
 | 2026-11-14 19:27 | `experiments/v3` | `396fb8c` | `27f2fd0a572b` | 31B / none | 8 / 28 | under 12 | 0.17 | Kaggle ref 58353446. Plain prompt with shell recipes and fix-quality rules. Locally 3/7 against Budget-Fit's 2/7; uses all 28 calls, so less time margin than Budget-Fit |
 | 2026-11-23 16:53 | `experiments/budget_fit_rl` (packed with the trained weights of `gda-adapters:rl_r0`) | `20e7837` | `aec8093045a1` | 31B / `rl_r0` (rank 16) | 5.3 / 28 | under 12 (scored about 35 h after submission, queue included) | 0.17 | Kaggle ref 58787925. **The scorer serves our adapters**, and level with Budget-Fit without one (0.17) despite the shorter cap. First adapter on the scorer. Budget-Fit prompt and tools unchanged plus `rl_r0`, which was trained on locate episodes and showed no effect on dev (-0.011). Cap lowered from 8 to 5.3 min (worst case 11.8 h for 120 tasks): the one adapter measured in this agent ran 54% slower, which at 8 min projects to about 12.5 h and no score. So a result below 0.17 can come from the adapter, from serving speed or from the cap. No skills, so no `run_skill_script` exposure to the parser loop; `get_code_subgraph` as in Budget-Fit |
 | 2026-11-25 20:12 | `experiments/v5` | `34dee9d` | `5aa5b90a81da` | 31B / none | 8 / 28 | under 12 | 0.15 | Kaggle ref 58908136. Budget-Fit prompt, pacing and budget plus v3's fix rules and inline checks instead of scratch files; no graph tools. Below 0.17 (Budget-Fit, v3) but within the noise band; the team leaderboard score stays 0.17 |
-| 2026-11-27 08:49 | `experiments/v5_cg` | `991c3ef` | `1d9b7527c0b9` | 31B / none | 8 / 28 | pending | pending | Kaggle ref 58991983. `v5` with the `cg` skill as the first locating step; first skill submission on the scorer. Parser exposure lowered: no cg command taking code or a traceback, square brackets forbidden in `args`, and no built-in tool with a list argument. Compare with `v5` 0.15 and the 0.17 references |
+| 2026-11-27 08:49 | `experiments/v5_cg` | `991c3ef` | `1d9b7527c0b9` | 31B / none | 8 / 28 | under 12 | 0.12 | Kaggle ref 58991983. `v5` with the `cg` skill as the first locating step; first skill submission on the scorer. Parser exposure lowered: no cg command taking code or a traceback, square brackets forbidden in `args`, and no built-in tool with a list argument. Below `v5` 0.15 and the 0.17 references, but still inside the broad noise band; no evidence that skills improve the scorer result |
 
 ## Local evaluations
 
@@ -900,3 +900,23 @@ The scheduled 00:10 UTC launch did not leave a pushed kernel (the reminder is ma
 but no run existed). At 13:05 UTC the prepared kernel was verified and pushed manually as
 `gda-train-rl-rounds12` version 1; initial status `QUEUED`. Because this is late relative to
 the reset, monitor startup closely before relying on the projected 8.2-hour pass.
+
+### 2026-11-28: `rl_r1` trained on combined rounds 1+2
+
+`gda-train-rl-rounds12` completed cleanly (exit 0) in 425.9 minutes, about 7.1 wall-hours or
+14.2 quota-hours at the L4x4 2x rate. Training covered 61 trajectories (180 packed sequences,
+1,924,369 tokens, 371,908 supervised tokens), held out 20 trajectories, and ran 45 optimiser
+steps at 80 tokens/s. The 180 MB rank-16 adapter and summary were uploaded as folder `rl_r1`
+in the private dataset `gda-adapters`.
+
+| Split | Good-run loss before -> after | Bad-run loss before -> after | Bad-good gap before -> after |
+| --- | --- | --- | --- |
+| Train clearest sequences | 0.2502 -> 0.2270 | 0.2829 -> 0.2843 | +0.0327 -> +0.0573 |
+| Held-out clearest sequences | 0.2408 -> 0.2058 | 0.3024 -> 0.2872 | +0.0616 -> +0.0814 |
+
+Overall held-out loss also fell, 0.2716 -> 0.2465. This is the first RL adapter with a
+measurable training signal on held-out tasks: the good/bad separation increased both on train
+and held-out sequences. It is not clean directional proof, because held-out bad-run loss fell
+slightly rather than rising, and the sign check uses only two or three sequences per cell. No
+behavioural evaluation kernel is planned under David's 2026-11-27 quota decision; any adapter
+evidence now has to come from a leaderboard candidate or a later explicit evaluation.
