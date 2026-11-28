@@ -890,6 +890,13 @@ Projected cost of one 16k-token training pass on L4x4 at the measured 65 tokens/
 
 Chosen for the first post-reset run: `--min-weight 0.5`, because it leaves room for model
 loading and the before/after loss checks inside one kernel session with margin. The prepared
-(not pushed) kernel is `gda-train-rl-rounds12`: one epoch, rank 16, lr 1e-4, gradient
+kernel is `gda-train-rl-rounds12`: one epoch, rank 16, lr 1e-4, gradient
 accumulation 4, `--negative-scale 0.3`, `--eval-sequences 4`, `--sign-sequences 3`,
 `--max-minutes 600`.
+
+### 2026-11-28: post-reset training pushed manually
+
+The scheduled 00:10 UTC launch did not leave a pushed kernel (the reminder is marked disabled
+but no run existed). At 13:05 UTC the prepared kernel was verified and pushed manually as
+`gda-train-rl-rounds12` version 1; initial status `QUEUED`. Because this is late relative to
+the reset, monitor startup closely before relying on the projected 8.2-hour pass.
