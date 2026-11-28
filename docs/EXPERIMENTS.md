@@ -920,3 +920,15 @@ and held-out sequences. It is not clean directional proof, because held-out bad-
 slightly rather than rising, and the sign check uses only two or three sequences per cell. No
 behavioural evaluation kernel is planned under David's 2026-11-27 quota decision; any adapter
 evidence now has to come from a leaderboard candidate or a later explicit evaluation.
+
+Two `rl_r1` leaderboard candidates are validated and packed locally, but not submitted. Both
+use the adapter trained above and a 5.3-minute cap (11.82 h theoretical worst case, the same
+runtime margin as `budget_fit_rl`):
+
+- `experiments/budget_fit_rl1`: Budget-Fit prompt/tools with `rl_r1`, zip sha256 first 12
+  `4da87439387b`, commit `9726169`. This is the closest comparison with the 0.17 `rl_r0`
+  scorer run, although the prompt tells the model not to use the graph tools the adapter saw
+  in training.
+- `experiments/v5_cg_rl1`: `v5_cg` plus `rl_r1`, zip sha256 first 12 `19ac1eb9ac34`, commit
+  `9726169`. This better matches the cg-style locating behaviour the adapter was trained on,
+  but the unadapted `v5_cg` scored only 0.12 and skill/parser risk remains.
