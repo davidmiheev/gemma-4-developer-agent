@@ -114,6 +114,8 @@ spend quota carefully; David looks for more compute if Kaggle runs out.
       with `rl_r0` (ref 58787925) scored 0.17, level with Budget-Fit without an adapter
 - [ ] More training tasks from other permissively licensed repositories
 - [ ] Go/no-go: adapter in a final only with a paired win on the holdout and no runtime increase
+      (`budget_fit_rl1` scored 0.12 vs 0.17 for `rl_r0` in the same scaffold; noisy and
+      prompt-mismatched, so not a clean no-go, but no evidence for the adapter yet)
 
 ## D. Small-model track (decide Nov 25)
 
