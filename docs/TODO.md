@@ -132,6 +132,7 @@ spend quota carefully; David looks for more compute if Kaggle runs out.
 - [ ] Select the two finals in the Kaggle UI before the deadline
 - [ ] Reproducibility package: environment description, data provenance, training and inference
       commands, one manifest per final, licence check of every external input
+      (drafted in `docs/REPRODUCIBILITY.md`; final selections/score still open)
 
 ## Housekeeping
 
