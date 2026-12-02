@@ -17,7 +17,7 @@ GPU quota: 30 h/week, L4x4 billed at 2x, so 15 L4x4-hours per week. Resets Satur
 | 2026-11-25 20:12 | `experiments/v5` | `34dee9d` | `5aa5b90a81da` | 31B / none | 8 / 28 | under 12 | 0.15 | Kaggle ref 58908136. Budget-Fit prompt, pacing and budget plus v3's fix rules and inline checks instead of scratch files; no graph tools. Below 0.17 (Budget-Fit, v3) but within the noise band; the team leaderboard score stays 0.17 |
 | 2026-11-27 08:49 | `experiments/v5_cg` | `991c3ef` | `1d9b7527c0b9` | 31B / none | 8 / 28 | under 12 | 0.12 | Kaggle ref 58991983. `v5` with the `cg` skill as the first locating step; first skill submission on the scorer. Parser exposure lowered: no cg command taking code or a traceback, square brackets forbidden in `args`, and no built-in tool with a list argument. Below `v5` 0.15 and the 0.17 references, but still inside the broad noise band; no evidence that skills improve the scorer result |
 | 2026-11-28 21:08 | `experiments/budget_fit_rl1` | `9726169` | `4da87439387b` | 31B / `rl_r1` (rank 16) | 5.3 / 28 | under 12 | 0.12 | Kaggle ref 59069868. Budget-Fit prompt/tools plus `rl_r1`, trained on combined Berth locate rounds 1+2. Closest scorer comparison with the 0.17 `rl_r0` run; same 5.3-minute cap and 11.82 h theoretical worst case. The 0.05 drop is at the noise boundary and is confounded by the prompt/adapter mismatch, so it does not rule out `rl_r1` in an aligned cg agent |
-| 2026-11-30 22:35 | `experiments/v5_cg_rl1` | `9726169` | `19ac1eb9ac34` | 31B / `rl_r1` (rank 16) | 5.3 / 28 | pending | pending | Kaggle ref 59177849. `v5_cg` plus `rl_r1`; the more prompt/training-aligned adapter test because the cg skill matches the locating trajectories better than Budget-Fit. Parser exposure lowered as in `v5_cg`; same 5.3-minute cap as the adapter control |
+| 2026-11-30 22:35 | `experiments/v5_cg_rl1` | `9726169` | `19ac1eb9ac34` | 31B / `rl_r1` (rank 16) | 5.3 / 28 | under 12 | 0.12 | Kaggle ref 59177849. `v5_cg` plus `rl_r1`; the more prompt/training-aligned adapter test because the cg skill matches the locating trajectories better than Budget-Fit. Parser exposure lowered as in `v5_cg`; same 5.3-minute cap as the adapter control. Exactly level with unadapted `v5_cg` (0.12), so no scorer evidence that `rl_r1` helps even in the aligned scaffold |
 
 ## Local evaluations
 
@@ -939,3 +939,9 @@ runtime margin as `budget_fit_rl`):
 The difference is at the noise boundary and confounded by the training/prompt mismatch, so it
 is weak evidence against the adapter rather than a clean negative result. It does mean the
 safe control did not reproduce the 0.17 reference.
+
+`v5_cg_rl1` then scored 0.12 (ref 59177849), exactly level with unadapted `v5_cg`. That is
+the better aligned test and gives no scorer evidence that `rl_r1` improves the complete agent.
+Given the deadline, the evidence-backed final pair is `budget_fit` + `v3`; the RL adapters
+remain a research result (positive loss-separation signal) but not a justified final scorer
+candidate.

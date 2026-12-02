@@ -1,6 +1,7 @@
 # Reproducibility and final-candidate package
 
-Status: draft prepared 2026-12-01 while `v5_cg_rl1` is scoring. Fill the final decision boxes
+Status: updated 2026-12-02 after `v5_cg_rl1` scored 0.12. The evidence-backed final pair is
+`refs/budget_fit` plus `experiments/v3`; Kaggle UI selection is still open and must be completed
 before the 2026-12-02 23:59 UTC deadline.
 
 This repository is private during the competition and is licensed Apache-2.0. Competition data,
@@ -20,14 +21,14 @@ Public leaderboard scores are noisy: the public set is about 58 tasks, so one ta
 | `experiments/v5` | 0.15 | 58908136 | `5aa5b90a81da` | `34dee9d` | Budget-Fit plus v3 fix rules; within noise of leaders |
 | `experiments/v5_cg` | 0.12 | 58991983 | `1d9b7527c0b9` | `991c3ef` | First cg skill scorer test |
 | `experiments/budget_fit_rl1` (`rl_r1`) | 0.12 | 59069868 | `4da87439387b` | `9726169` | Adapter control in mismatched Budget-Fit prompt |
-| `experiments/v5_cg_rl1` (`rl_r1`) | pending | 59177849 | `19ac1eb9ac34` | `9726169` | More training-aligned cg+adapter test |
+| `experiments/v5_cg_rl1` (`rl_r1`) | 0.12 | 59177849 | `19ac1eb9ac34` | `9726169` | More training-aligned cg+adapter test; exactly level with unadapted `v5_cg` |
 
 ## 2. Final-selection decision matrix
 
-Current fallback, if `v5_cg_rl1` does not score clearly better: **`refs/budget_fit` plus
-`experiments/v3`**. Rationale: both already scored 0.17, they are independent prompt families,
-neither depends on adapter serving, and both use the 8-minute/28-call budget shape. This pair
-sacrifices the RL diversity bet but maximises evidence per remaining time.
+Recommended final pair: **`refs/budget_fit` plus `experiments/v3`**. Rationale: both already
+scored 0.17, they are independent prompt families, neither depends on adapter serving, and both
+use the 8-minute/28-call budget shape. `v5_cg_rl1` scored only 0.12, exactly level with
+unadapted `v5_cg`, so there is no scorer evidence that the aligned `rl_r1` adapter helps.
 
 | `v5_cg_rl1` public result | Recommended action |
 | --- | --- |
@@ -41,7 +42,7 @@ adapter itself had no measured local benefit and its cap is shorter.
 
 Final selection checklist:
 
-- [ ] Wait for or consciously abandon `v5_cg_rl1` ref 59177849.
+- [x] Wait for or consciously abandon `v5_cg_rl1` ref 59177849 (scored 0.12).
 - [ ] Choose two candidates using the matrix above.
 - [ ] Verify both rows and manifests in `docs/EXPERIMENTS.md`.
 - [ ] Select the same two submissions in the Kaggle UI before 2026-12-02 23:59 UTC.
@@ -211,7 +212,8 @@ score differences under about 0.05 should be treated as noise unless repeated or
 
 ## 8. Publication blockers / final checks
 
-- [ ] Fill in `v5_cg_rl1` score and final decision.
+- [x] Fill in `v5_cg_rl1` score and final recommendation.
+- [ ] Confirm David agrees with `budget_fit` + `v3` and select them in the Kaggle UI.
 - [ ] Record final Kaggle UI selections with timestamp.
 - [ ] Verify Gemma model terms before any public release of adapter weights.
 - [ ] If the repository is made public for winners, publish/share it in the manner required by
